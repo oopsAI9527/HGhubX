@@ -134,13 +134,25 @@ fn stable_version(version: &str) -> bool {
     }) && parts.next().is_none()
 }
 
+fn standard_version(version: &str) -> bool {
+    match version.split_once("+hg.") {
+        Some((base, build)) => {
+            stable_version(base)
+                && !build.is_empty()
+                && build.bytes().all(|byte| byte.is_ascii_digit())
+                && build.parse::<u64>().is_ok()
+        }
+        None => stable_version(version),
+    }
+}
+
 fn standard_release_version(release: &Value) -> Option<&str> {
     if release.get("draft").and_then(Value::as_bool) != Some(false)
         || release.get("prerelease").and_then(Value::as_bool) != Some(false)
     {
         return None;
     }
-    release.get("tag_name").and_then(Value::as_str)?.strip_prefix('v').filter(|part| stable_version(part))
+    release.get("tag_name").and_then(Value::as_str)?.strip_prefix('v').filter(|part| standard_version(part))
 }
 
 fn no_standard_update(current: &str) -> Value {
@@ -233,7 +245,7 @@ where
     let cmp_target = if tag.contains("+hg.") { &tag } else { &latest };
     json!({
         "current": current,
-        "latest": latest,
+        "latest": tag.strip_prefix('v').filter(|version| version.contains("+hg.")).unwrap_or(&latest),
         "tag": tag,
         "has_update": !latest.is_empty() && is_newer(cmp_target, current),
         "asset": asset.map(|(_, name, url, size, sha256)| json!({

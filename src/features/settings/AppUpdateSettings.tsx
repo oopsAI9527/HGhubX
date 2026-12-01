@@ -65,7 +65,7 @@ function UpdateDialog({ info, checking, onRecheck, onClose }: {
   const downloading = useRef(false);
   const tag = info.tag;
   const native = platform === "android" && typeof window.__HG_ANDROID__?.installCachedUpdate === "function"
-    && Boolean(tag && info.asset?.size && info.asset.sha256);
+    && Boolean(tag && !tag.includes("+") && info.asset?.size && info.asset.sha256);
 
   useEffect(() => () => {
     if (!downloading.current) return;

@@ -2,7 +2,7 @@
 //! supplies the tag it showed the user, never download or integrity metadata.
 
 use super::{
-    is_newer, parse_sha256_digest, stable_version, standard_release_version, stream_apk, ApkTransfer,
+    is_newer, parse_sha256_digest, stable_version, standard_release_version, standard_version, stream_apk, ApkTransfer,
     DownloadControl, MAX_APK_BYTES, REPO,
 };
 use once_cell::sync::Lazy;
@@ -48,7 +48,7 @@ fn abi() -> Option<&'static str> {
 pub(super) fn asset_rank(name: &str) -> u8 {
     let parts = name.strip_prefix("HGhubX_").and_then(|name| name.strip_suffix(".apk"))
         .and_then(|name| name.split_once('_'));
-    if parts.is_some_and(|(version, suffix)| stable_version(version) && abi() == Some(suffix)) {
+    if parts.is_some_and(|(version, suffix)| standard_version(version) && abi() == Some(suffix)) {
         3
     } else {
         0
@@ -79,7 +79,8 @@ async fn latest_asset(expected_tag: &str) -> Result<OfficialAsset, String> {
         return Err(format!("GitHub 返回 HTTP {}", response.status().as_u16()));
     }
     let release: Value = response.json().await.map_err(|err| crate::net::err_text(&err))?;
-    let version = standard_release_version(&release).ok_or("仅支持下载安装正式版")?;
+    let version = standard_release_version(&release)
+        .filter(|version| stable_version(version)).ok_or("仅支持下载安装正式版")?;
     let tag = release.get("tag_name").and_then(Value::as_str).ok_or("更新版本标签缺失")?;
     if tag != expected_tag {
         return Err("最新版本已变化，请重新检查更新".into());
