@@ -1072,6 +1072,21 @@ const en: Record<string, string> = {
   "使用系统字体": "Use system font",
   "开启后使用系统默认界面字体": "Use the system’s default interface font when enabled",
   "字体已生效，保存失败，请重试": "Font applied, but failed to save — please retry",
+  "发现新版本 v{0}": "New version v{0}",
+  "请在系统安装界面确认更新。": "Confirm the update in the system installer.",
+  "请允许安装未知应用，返回后将打开系统安装界面。": "Allow installation from this app, then return to open the system installer.",
+  "已取消下载。": "Download canceled.",
+  "更新包下载或校验失败，请重试。": "The update could not be downloaded or verified. Try again.",
+  "未能打开系统安装界面，请重试或前往下载。": "Could not open the system installer. Try again or visit the release page.",
+  "正在取消…": "Canceling…",
+  "正在校验更新包…": "Verifying the update…",
+  "正在下载更新包…": "Downloading the update…",
+  "安装包需自行签名后安装。": "Sign the package before installing it.",
+  "更新下载进度": "Update download progress",
+  "取消下载": "Cancel download",
+  "安装已下载更新": "Install downloaded update",
+  "下载并安装": "Download and install",
+  "此版本暂未提供适用于本机的安装包。": "No installer for this device is available in this release.",
 };
 
 export default en;

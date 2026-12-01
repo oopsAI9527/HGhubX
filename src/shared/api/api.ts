@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 import { tracePlayback } from "../diagnostics/playbackDiagnostics";
 import type {
   AccountHistoryPage, AccountIdentity, AccountSnapshot, CommentPage, Detail, HotSearchVideo, HotTagItem, Paged, PlayInfo, Post, PostCategory, RankItem, TagGroup, TopicCard, TopicDetail, User, UserDirectory, UserProfile, VideoCard,
@@ -295,6 +295,9 @@ export const api = {
   /* 更新检查：对比 GitHub Release 的 tag */
   checkUpdate: (opts?: { edition?: "tv"; currentVersion?: string }) =>
     call<UpdateInfo>("check_update", opts),
+  downloadAndroidUpdate: (expectedTag: string, onProgress: Channel<{ phase: string; percent: number | null }>) =>
+    invoke<{ ok: boolean }>("download_android_update", { expectedTag, onProgress }),
+  cancelAndroidUpdate: () => invoke<void>("cancel_android_update"),
   openUrl: (url: string) => call<void>("open_url", { url }),
 };
 

@@ -359,6 +359,8 @@ pub fn run() {
             api::update::check_update,
             api::update::download_tv_update,
             api::update::cancel_tv_update,
+            updater::download_android_update,
+            updater::cancel_android_update,
             api::update::open_url,
             api::platform::set_orientation,
             api::platform::set_text_interaction,

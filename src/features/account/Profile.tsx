@@ -1,6 +1,6 @@
 import { Button, SegmentedControl, Surface } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, APP_VERSION, fmt, isMobile, platform } from "../../shared/api/api";
 import type { Detail, Post } from "../../shared/api/types";
 import {
@@ -9,6 +9,7 @@ import {
 } from "../../shared/model/favoriteProgress";
 import { useStore } from "../../shared/model/store";
 import { Avatar, Empty, Modal } from "../../shared/ui/ui";
+import AppUpdateDot from "../../shared/ui/AppUpdateDot";
 import { MediaCard } from "../../shared/ui/cards";
 import { useContentPreferences } from "../../shared/model/contentPreferences";
 import { CollectionLink, CollectionLinks } from "../../shared/ui/CollectionLink";
@@ -28,6 +29,7 @@ export default function Profile({ wide, active = true }: { wide: boolean; active
 }
 
 function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
+  const updateDescription = useId();
   const { blockReason } = useContentPreferences();
   const {
     user, setLoginOpen, logout, history, favs, postFavs, favEpCounts,
@@ -676,9 +678,9 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
               className="ios-icon-button">
               <IScan size={17} strokeWidth={1.7} />
             </Button>
-            <Button onClick={() => push({ kind: "settings" })} aria-label={tr("设置")}
+            <Button onClick={() => push({ kind: "settings" })} aria-label={tr("设置")} aria-describedby={updateDescription}
               className="ios-icon-button">
-              <ISettingsF size={19} />
+              <span className="relative inline-flex"><ISettingsF size={19} /><AppUpdateDot descriptionId={updateDescription} /></span>
             </Button>
           </div>
         )}

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   api, isMobile,
   type SourceStateSnapshot, type SubscriptionPreview, type SubscriptionSiteInput,
@@ -7,6 +7,7 @@ import { formatSourceImportError } from "../../shared/api/errorFormat";
 import { useStore } from "../../shared/model/store";
 import { Button, Surface, TextArea } from "../../shared/ui/ios/controls";
 import ProjectFeedbackButton from "../../shared/ui/ProjectFeedbackButton";
+import AppUpdateDot from "../../shared/ui/AppUpdateDot";
 import { ILink, IScan, ISettings, Logo } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
 import { pasteText } from "../../shared/lib/clipboard";
@@ -24,6 +25,7 @@ export default function SourceOnboarding({
   onOpenSettings: () => void;
 }) {
   const { toast } = useStore();
+  const updateDescription = useId();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -151,8 +153,8 @@ export default function SourceOnboarding({
           <Logo size={24} />
           <span className="text-[15px] font-bold text-on">HGhubX</span>
         </div>
-        <Button onClick={onOpenSettings} className="h-9 px-3 rounded-(--r-ctl) bg-s2 text-[13px] text-on inline-flex items-center gap-1.5 pressable">
-          <ISettings size={15} />
+        <Button onClick={onOpenSettings} aria-describedby={updateDescription} className="h-9 px-3 rounded-(--r-ctl) bg-s2 text-[13px] text-on inline-flex items-center gap-1.5 pressable">
+          <span className="relative inline-flex"><ISettings size={15} /><AppUpdateDot descriptionId={updateDescription} /></span>
           <span>{tr("设置")}</span>
         </Button>
       </div>

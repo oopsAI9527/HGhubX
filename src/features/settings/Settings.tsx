@@ -1,6 +1,6 @@
 import { Button, SegmentedControl, Surface, TextArea } from "../../shared/ui/ios/controls";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, APP_VERSION, hostOf, isMobile, logLine, platform, type CacheStatsReport, type UpdateInfo } from "../../shared/api/api";
+import { api, APP_VERSION, hostOf, isMobile, logLine, platform, type CacheStatsReport } from "../../shared/api/api";
 import { useStore } from "../../shared/model/store";
 import ProjectFeedbackButton from "../../shared/ui/ProjectFeedbackButton";
 import { Modal, Toggle } from "../../shared/ui/ui";
@@ -11,7 +11,8 @@ import TvQrSyncModal from "./TvQrSyncModal";
 import ContentPreferencesSettings from "./ContentPreferencesSettings";
 import SettingsSection from "./SettingsSection";
 import SettingsDisclosure from "./SettingsDisclosure";
-import ReleaseNotes from "./ReleaseNotes";
+import AppUpdateSettings from "./AppUpdateSettings";
+import { useAppUpdate } from "../../shared/model/appUpdater";
 import { UsageAgreementText } from "../../shared/ui/UsageAgreement";
 import { USAGE_AGREEMENT_VERSION } from "../../shared/storage/usageAgreement";
 import { autoLineEnabled, setAutoLine } from "../../shared/network/autoLine";
@@ -19,7 +20,6 @@ import { copyPlaybackLog, formatLogSize, initPlaybackLog, setPlaybackLog, shareP
 import { formatNetDiag, shortVerdict } from "../../shared/diagnostics/netDiagReport";
 import { copyText } from "../../shared/lib/clipboard";
 import { HAPTIC_LEVELS, setHapticLevel, triggerHaptic, useHapticLevel, type HapticLevel } from "../../shared/lib/haptics";
-import { Loader } from "../../shared/ui/ios/effects";
 import { isAmbientGlowSupported } from "../playback/AmbientGlow";
 import { isBalanceVolumeSupported } from "../playback/balanceVolume";
 import { PictureEnhanceSetting } from "../playback/PictureEnhanceSetting";
@@ -75,10 +75,7 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
   const [cacheSavingLimit, setCacheSavingLimit] = useState(false);
   const [lineError, setLineError] = useState("");
   const [clearing, setClearing] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  /** 应用内更新进行到哪一步（空串=没在更新） */
-  const [updating, setUpdating] = useState("");
+  const appUpdate = useAppUpdate();
   const playbackLog = usePlaybackLog();
   const [copyingLog, setCopyingLog] = useState(false);
   const [sharingLog, setSharingLog] = useState(false);
@@ -146,38 +143,6 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
       window.removeEventListener("hg:source-changed", sync);
     };
   }, [capabilities.lines]);
-
-  const checkUpdate = async () => {
-    if (checking) return;
-    setChecking(true);
-    try {
-      const info = await api.checkUpdate();
-      if (info.has_update) setUpdate(info);
-      else toast(tr("已是最新版本 v{0}", info.current), "ok");
-    } catch (e) {
-      toast((e as Error).message || tr("检查更新失败"), "info");
-    } finally {
-      setChecking(false);
-    }
-  };
-  /** 更新：用系统浏览器打开下载页，由系统/浏览器完成下载与安装。
-   *
-   * 不再自己下载 APK 并调安装器 —— 那条路在安卓上要额外过 FileProvider
-   * 与「安装未知应用」授权，失败点多，体验并不比浏览器好。
-   */
-  const doUpdate = async () => {
-    if (!update) return;
-    setUpdating(tr("打开中…"));
-    try {
-      await api.openUrl(update.url);
-    } catch (e) {
-      await copyText(update.url)
-        .then(() => toast(tr("下载地址已复制，可在浏览器粘贴打开"), "ok"))
-        .catch(() => toast((e as Error).message || tr("打开失败"), "info"));
-    } finally {
-      setUpdating("");
-    }
-  };
 
   const showBack = isMobile || stack.length > 1;
   const themeSummary = themePreference === "system" ? tr("跟随") : theme === "dark" ? tr("深色") : tr("浅色");
@@ -548,15 +513,8 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
               {playbackLog.path}
             </SettingsDisclosure>}
           </>)}
-          {section("about", <IInfo size={16} />, `v${APP_VERSION}`, <>
-            <Button onClick={checkUpdate} disabled={checking} className="ios-settings-row text-left pressable disabled:opacity-60">
-              <span className="ios-setting-icon">{checking ? <Loader label={tr("正在检查更新")} className="size-4" /> : <IRefresh size={16} />}</span>
-              <div className="flex-1">
-                <div className="text-[14px] text-on">{tr("检查更新")}</div>
-                <div className="text-[12px] text-mut">{checking ? tr("检查中…") : tr("当前版本 v{0}", APP_VERSION)}</div>
-              </div>
-              <IChevR size={15} className="text-mut" />
-            </Button>
+          {section("about", <IInfo size={16} />, appUpdate?.has_update ? tr("发现新版本 v{0}", appUpdate.latest) : `v${APP_VERSION}`, <>
+            <AppUpdateSettings available={appUpdate} />
             <Button onClick={() => setAbout(true)} className="ios-settings-row text-left pressable">
               <span className="ios-setting-icon"><IInfo size={16} /></span>
               <div className="flex-1">
@@ -681,25 +639,6 @@ export default function Settings({ onBack, initialSection }: { onBack: () => voi
         </div>
       </Modal>
 
-      <Modal label={tr("发现新版本")} open={!!update?.has_update} onClose={() => setUpdate(null)} width={392}>
-        <div className="p-5">
-          <h2 className="text-[16px] font-bold text-on">{tr("发现新版本")}</h2>
-          <p className="text-[12px] text-mut mt-1.5">
-            v{update?.current} → <b className="text-on">v{update?.latest}</b>
-            {update?.published_at ? ` · ${update.published_at.slice(0, 10)}` : ""}
-          </p>
-          {!!update?.notes && <ReleaseNotes notes={update.notes} />}
-          <div className="flex gap-2 mt-4">
-            <Button variant="secondary" onClick={() => setUpdate(null)} disabled={!!updating} className="flex-1 min-h-11">{tr("稍后")}</Button>
-            <Button variant="primary" onClick={() => void doUpdate()} disabled={!!updating} className="flex-1 min-h-11 font-semibold">
-              {updating || tr("前往下载")}
-            </Button>
-          </div>
-          <div className="mt-2.5">
-            <SettingsDisclosure title={tr("下载地址")} icon={<ILink size={16} />}>{update?.url}</SettingsDisclosure>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }

@@ -16,7 +16,7 @@
  *   （tauri.conf.json 的 beforeBuildCommand 已自动调用，一般不用手动跑）
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -127,8 +127,12 @@ for (const directory of directories) {
 for (const [path, xml] of pending) writeFileSync(path, xml);
 console.log(`[splash] Android ${themeCount} 个主题背景已对齐 → ${BRAND}（更新 ${pending.size} 个文件）`);
 
-// Also register hghubx://import deep-link & CAMERA permission in AndroidManifest.xml (idempotent, standard edition only).
+const appActivityPath = join(root, "src-tauri", "gen", "android", "app", "src", "main", "java", "com", "hghubx", "app", "MainActivity.kt");
+const standardAndroid = existsSync(appActivityPath);
+
+// Also register hghubx://import deep-link, CAMERA and VIBRATE as before.
 const manifestPath = join(root, "src-tauri", "gen", "android", "app", "src", "main", "AndroidManifest.xml");
+if (standardAndroid && !existsSync(manifestPath)) fail(manifestPath, "标准版缺少 Android manifest");
 if (existsSync(manifestPath)) {
   const manifestRaw = readFileSync(manifestPath, "utf8");
   let updatedManifest = manifestRaw;
@@ -153,6 +157,79 @@ if (existsSync(manifestPath)) {
       /(<application\b)/,
       `    <uses-permission android:name="android.permission.VIBRATE" />\n    $1`,
     );
+  }
+  if (standardAndroid) {
+    const permission = matches(updatedManifest, /<uses-permission\b[^>]*\sandroid:name\s*=\s*["']android\.permission\.REQUEST_INSTALL_PACKAGES["'][^>]*>/g);
+    if (permission.length > 1) fail(manifestPath, "重复声明 Android 更新安装权限");
+    if (permission.length === 0) {
+      const applications = matches(updatedManifest, /<application\b/g);
+      if (applications.length !== 1) fail(manifestPath, "无法定位 Android 应用声明");
+      const at = applications[0].index;
+      updatedManifest = updatedManifest.slice(0, at) +
+        '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    ' +
+        updatedManifest.slice(at);
+    }
+
+    // On Android 11+, resolve only handlers of the APK MIME type before granting the URI.
+    const query = [
+      '<intent>',
+      '    <action android:name="android.intent.action.VIEW" />',
+      '    <data android:mimeType="application/vnd.android.package-archive" />',
+      '</intent>',
+    ].join("\n        ");
+    const queries = matches(updatedManifest, /<queries\b[^>]*>[\s\S]*?<\/queries\s*>/g);
+    if (queries.length > 1) fail(manifestPath, "重复声明 Android 包可见性");
+    if (queries.length === 0) {
+      const applications = matches(updatedManifest, /<application\b/g);
+      if (applications.length !== 1) fail(manifestPath, "无法定位 Android 应用声明");
+      const at = applications[0].index;
+      updatedManifest = updatedManifest.slice(0, at) + "<queries>\n        " + query +
+        "\n    </queries>\n    " + updatedManifest.slice(at);
+    } else if (!queries[0][0].includes(query)) {
+      const at = queries[0].index + queries[0][0].lastIndexOf("</queries");
+      updatedManifest = updatedManifest.slice(0, at) + "    " + query +
+        "\n    " + updatedManifest.slice(at);
+    }
+
+    // Use a separate provider rather than granting the existing log provider more paths.
+    const authority = "${applicationId}.hghubx_updates";
+    const updateProvider = [
+      '<provider',
+      '    android:name="com.hghubx.app.HgUpdateFileProvider"',
+      '    android:authorities="' + authority + '"',
+      '    android:exported="false"',
+      '    android:grantUriPermissions="true">',
+      '    <meta-data android:name="android.support.FILE_PROVIDER_PATHS"',
+      '        android:resource="@xml/hghubx_android_update_paths" />',
+      '</provider>',
+    ];
+    const existing = matches(updatedManifest, /<provider\b[^>]*\sandroid:name\s*=\s*["']com\.hghubx\.app\.HgUpdateFileProvider["'][^>]*>[\s\S]*?<\/provider\s*>/g);
+    if (existing.length === 0) {
+      if (matches(updatedManifest, /<provider\b[^>]*(?:com\.hghubx\.app\.HgUpdateFileProvider|\.hghubx_updates)/g).length) {
+        fail(manifestPath, "Android 更新文件 Provider 声明不完整");
+      }
+      const closing = matches(updatedManifest, /<\/application\s*>/g);
+      if (closing.length !== 1) fail(manifestPath, "无法定位 Android 应用结束标签");
+      const at = closing[0].index;
+      updatedManifest = updatedManifest.slice(0, at) + "    " +
+        updateProvider.join("\n        ") + "\n    " + updatedManifest.slice(at);
+    } else if (existing.length !== 1 ||
+        existing[0][0].replace(/\s+/g, " ") !== updateProvider.join(" ").replace(/\s+/g, " ")) {
+      fail(manifestPath, "Android 更新文件 Provider 与预期范围不一致");
+    }
+
+    const updatePathsDir = join(res, "xml");
+    const updatePaths = join(updatePathsDir, "hghubx_android_update_paths.xml");
+    const updatePathsXml = '<?xml version="1.0" encoding="utf-8"?>\n' +
+      '<paths>\n    <cache-path name="hghubx_updates" path="updates/" />\n</paths>\n';
+    if (existsSync(updatePaths)) {
+      if (readFileSync(updatePaths, "utf8").replace(/\s+/g, " ").trim() !== updatePathsXml.replace(/\s+/g, " ").trim()) {
+        fail(updatePaths, "Android 更新文件 Provider 的路径与固定缓存目录不一致");
+      }
+    } else {
+      mkdirSync(updatePathsDir, { recursive: true });
+      writeFileSync(updatePaths, updatePathsXml);
+    }
   }
   if (updatedManifest !== manifestRaw) {
     writeFileSync(manifestPath, updatedManifest);
@@ -186,8 +263,7 @@ if (existsSync(filePathsXml)) {
 // native system-bar, cutout and keyboard insets as CSS variables, plus hghubx:// deep links.
 // Old WebViews (e.g. Chromium 66 car headunits) lack CSS env(safe-area-inset-*)
 // and report zero cutout despite persistent status/dock bars (#138).
-const appActivityPath = join(root, "src-tauri", "gen", "android", "app", "src", "main", "java", "com", "hghubx", "app", "MainActivity.kt");
-if (existsSync(appActivityPath)) {
+if (standardAndroid) {
   const templateActivity = `package com.hghubx.app
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge
@@ -202,12 +278,18 @@ class MainActivity : TauriActivity() {
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -222,9 +304,12 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import kotlin.math.roundToInt
+
+class HgUpdateFileProvider : FileProvider()
 
 class MainActivity : TauriActivity() {
   private var barsStyle = ""
@@ -233,6 +318,7 @@ class MainActivity : TauriActivity() {
   @Volatile private var pendingDeepLink: String? = null
   private var backWebView: WebView? = null
   private var backRequest = 0L
+  private var pendingUpdateInstall = false
 
   private val activityBackCallback = object : OnBackPressedCallback(true) {
     override fun handleOnBackPressed() {
@@ -325,7 +411,86 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  @Suppress("DEPRECATION")
+  private fun packageSigners(info: PackageInfo): Set<String> {
+    val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      info.signingInfo?.apkContentsSigners
+    } else {
+      info.signatures
+    }
+    return signatures.orEmpty().map { it.toCharsString() }.toSet()
+  }
+
+  @Suppress("DEPRECATION")
+  private fun updatePackageStatus(file: File): String? {
+    if (!file.exists()) return "missing"
+    if (packageName != "com.hghubx.app" || !file.isFile || file.canonicalFile != file ||
+        file.length() !in 4L..(512L * 1024L * 1024L)) return "invalid_package"
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+      PackageManager.GET_SIGNATURES
+    }
+    val archive = packageManager.getPackageArchiveInfo(file.path, flags) ?: return "invalid_package"
+    if (archive.packageName != packageName) return "invalid_package"
+    val installed = packageManager.getPackageInfo(packageName, flags)
+    val archiveVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) archive.longVersionCode else archive.versionCode.toLong()
+    val installedVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installed.longVersionCode else installed.versionCode.toLong()
+    val signers = packageSigners(installed)
+    if (archiveVersion <= installedVersion || signers.isEmpty() || packageSigners(archive) != signers) {
+      return "invalid_package"
+    }
+    return null
+  }
+
+  // Only a system installation UI receives a read grant for the private cached APK.
+  @Suppress("DEPRECATION")
+  private fun installUpdateOnUiThread(allowPermissionRequest: Boolean, deadline: Long): String {
+    if (isFinishing || isDestroyed || SystemClock.elapsedRealtime() >= deadline) return "failed"
+    return try {
+      val file = File(cacheDir.canonicalFile, "updates/hghubx-android-update.apk")
+      updatePackageStatus(file)?.let { return it }
+      if (SystemClock.elapsedRealtime() >= deadline) return "failed"
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+        if (!allowPermissionRequest) return "failed"
+        if (!pendingUpdateInstall) {
+          startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+          pendingUpdateInstall = true
+        }
+        return "permission_requested"
+      }
+      val uri = FileProvider.getUriForFile(this, "$packageName.hghubx_updates", file)
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        clipData = ClipData.newRawUri("HGhubX", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      val systemInstaller = packageManager.queryIntentActivities(
+        intent, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY
+      ).firstOrNull { it.activityInfo?.exported == true }?.activityInfo ?: return "failed"
+      intent.setClassName(systemInstaller.packageName, systemInstaller.name)
+      startActivity(intent)
+      "launched"
+    } catch (_: Exception) {
+      "failed"
+    }
+  }
+
   private inner class AppBridge {
+    @JavascriptInterface
+    fun installCachedUpdate(): String {
+      val deadline = SystemClock.elapsedRealtime() + 6000L
+      if (Looper.myLooper() == Looper.getMainLooper()) return installUpdateOnUiThread(true, deadline)
+      val task = FutureTask<String> { installUpdateOnUiThread(true, deadline) }
+      return try {
+        runOnUiThread(task)
+        task.get(6000L, TimeUnit.MILLISECONDS)
+      } catch (_: Exception) {
+        task.cancel(false)
+        "failed"
+      }
+    }
+
     @JavascriptInterface
     fun moveToBackground(): Boolean {
       if (isFinishing || isDestroyed) return false
@@ -460,6 +625,15 @@ class MainActivity : TauriActivity() {
     captureDeepLink(intent)
   }
 
+  override fun onResume() {
+    super.onResume()
+    if (!pendingUpdateInstall) return
+    pendingUpdateInstall = false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
+      installUpdateOnUiThread(false, SystemClock.elapsedRealtime() + 6000L)
+    }
+  }
+
   override fun onPause() {
     // Ignore an unconsumed result from before leaving this foreground session.
     ++backRequest
@@ -511,6 +685,7 @@ class MainActivity : TauriActivity() {
     "deb0f904aed65bd476c348675374934b650b06804a2f46a802f6b01554df78ec",
     "1de92db074a5045a9edeb0e8ad7f452d4ba473f460c4f05e6f251737c74f4a46",
     "a602deded9803687e68df0b522ca7f92b3980b3344ad9ac3f848055c56ef188e",
+    "d508057ff67e11981a7e6603602482db454bc18553bcd1a75dd5b96bd3defdbb",
   ]);
   if (![templateActivity, patchedActivity].some((expected) => normalize(expected) === normalized) &&
       !previousPatchedHashes.has(createHash("sha256").update(normalized).digest("hex"))) {
@@ -519,7 +694,7 @@ class MainActivity : TauriActivity() {
   if (normalized !== normalize(patchedActivity)) {
     writeFileSync(appActivityPath, patchedActivity);
   }
-  console.log("[splash] Android 标准版系统栏、软键盘安全区、返回与深链桥接已写入 MainActivity.kt");
+  console.log("[splash] Android 标准版系统栏、软键盘安全区、返回、深链与更新安装桥接已写入 MainActivity.kt");
 }
 
 // Release size optimization (shared by standard & TV Android builds): keep rules for Tauri/JS bridges,

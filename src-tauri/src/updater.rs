@@ -1,4 +1,4 @@
-//! GitHub Releases update check, TV APK multi-prefix download, and SHA-256 verification.
+//! GitHub Releases update check, Android APK download, and SHA-256 verification.
 
 use once_cell::sync::Lazy;
 use serde_json::{json, Value};
@@ -19,8 +19,47 @@ const TV_MIRROR_PREFIXES: &[&str] = &[
     "https://ghfast.top/",
 ];
 
-static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
-static CANCEL_NOTIFY: Lazy<Notify> = Lazy::new(Notify::new);
+#[cfg(target_os = "android")]
+mod android;
+
+struct DownloadControl {
+    sequence: AtomicU64,
+    signal: Notify,
+}
+
+impl DownloadControl {
+    fn new() -> Self {
+        Self { sequence: AtomicU64::new(0), signal: Notify::new() }
+    }
+
+    fn begin(&self) -> u64 {
+        let seq = self.sequence.fetch_add(1, Ordering::AcqRel) + 1;
+        self.signal.notify_waiters();
+        seq
+    }
+
+    fn ensure_active(&self, seq: u64) -> Result<(), String> {
+        if self.sequence.load(Ordering::Acquire) == seq {
+            Ok(())
+        } else {
+            Err("下载已取消".into())
+        }
+    }
+
+    async fn cancelled(&self, seq: u64) {
+        loop {
+            let notice = self.signal.notified();
+            tokio::pin!(notice);
+            notice.as_mut().enable();
+            if self.ensure_active(seq).is_err() {
+                return;
+            }
+            notice.await;
+        }
+    }
+}
+
+static TV_DOWNLOAD: Lazy<DownloadControl> = Lazy::new(DownloadControl::new);
 
 fn ver_parts(v: &str) -> Vec<u64> {
     v.trim()
@@ -81,6 +120,32 @@ fn release_version(tag: &str) -> String {
     } else {
         found
     }
+}
+
+fn stable_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    (0..3).all(|_| {
+        parts.next().is_some_and(|part| {
+            !part.is_empty()
+                && (part == "0" || !part.starts_with('0'))
+                && part.bytes().all(|b| b.is_ascii_digit())
+                && part.parse::<u64>().is_ok()
+        })
+    }) && parts.next().is_none()
+}
+
+fn standard_release_version(release: &Value) -> Option<&str> {
+    if release.get("draft").and_then(Value::as_bool) != Some(false)
+        || release.get("prerelease").and_then(Value::as_bool) != Some(false)
+    {
+        return None;
+    }
+    release.get("tag_name").and_then(Value::as_str)?.strip_prefix('v').filter(|part| stable_version(part))
+}
+
+fn no_standard_update(current: &str) -> Value {
+    json!({ "current": current, "latest": "", "has_update": false,
+        "url": format!("https://github.com/{REPO}/releases") })
 }
 
 fn parse_sha256_digest(raw: &str) -> Option<String> {
@@ -203,16 +268,16 @@ pub async fn check_for_edition(
 
     let status = resp.status();
     if status.as_u16() == 404 {
-        return Ok(json!({
-            "current": current, "latest": "", "has_update": false,
-            "url": format!("https://github.com/{REPO}/releases"),
-        }));
+        return Ok(no_standard_update(&current));
     }
     if !status.is_success() {
         return Err(format!("GitHub 返回 HTTP {status}"));
     }
 
     let v: Value = resp.json().await.map_err(|e| crate::net::err_text(&e))?;
+    if standard_release_version(&v).is_none() {
+        return Ok(no_standard_update(&current));
+    }
     Ok(build_release_payload(&v, &current, asset_rank))
 }
 
@@ -292,21 +357,13 @@ async fn check_tv(current_override: Option<&str>) -> Result<Value, String> {
 ///
 /// 安卓的 release 里同时有 arm64 / arm(v7) / x86_64 三个 apk，光看「是不是 apk」
 /// 会先撞上 armv7 那个，64 位机器就降到 32 位跑了。所以按架构给分，取最高。
+#[cfg(target_os = "android")]
+use android::asset_rank;
+
+#[cfg(not(target_os = "android"))]
 fn asset_rank(name: &str) -> u8 {
     let n = name.to_ascii_lowercase();
-    if cfg!(target_os = "android") {
-        if !n.ends_with(".apk") || n.starts_with("hghubx-tv") {
-            0
-        } else if cfg!(target_arch = "aarch64") {
-            if n.contains("arm64") || n.contains("aarch64") { 3 } else { 1 }
-        } else if cfg!(target_arch = "x86_64") {
-            if n.contains("x86_64") { 3 } else { 1 }
-        } else if n.contains("x86") || n.contains("arm64") {
-            1
-        } else {
-            2
-        }
-    } else if cfg!(target_os = "windows") {
+    if cfg!(target_os = "windows") {
         if n.ends_with(".exe") { 3 } else { 0 }
     } else if cfg!(target_os = "macos") {
         if n.ends_with(".dmg") { 3 } else { 0 }
@@ -330,6 +387,7 @@ fn asset_rank(name: &str) -> u8 {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn linux_prefers_rpm() -> bool {
     if !cfg!(all(target_os = "linux", not(target_env = "ohos"))) {
         return false;
@@ -453,58 +511,88 @@ fn download_candidates(canonical: &url::Url) -> Vec<(String, String)> {
     out
 }
 
-fn ensure_active(seq: u64) -> Result<(), String> {
-    if DOWNLOAD_SEQ.load(Ordering::Acquire) == seq {
-        Ok(())
-    } else {
-        Err("下载已取消".into())
-    }
-}
-
 pub fn cancel_tv_update() {
-    DOWNLOAD_SEQ.fetch_add(1, Ordering::AcqRel);
-    CANCEL_NOTIFY.notify_waiters();
+    TV_DOWNLOAD.begin();
 }
 
 pub fn cleanup_tv_updates(cache_dir: &Path) {
-    let dir = cache_dir.join("updates");
-    let _ = std::fs::remove_dir_all(dir);
+    // Both editions use the same directory in their respective app caches.
+    #[cfg(target_os = "android")]
+    android::cleanup(cache_dir);
+    #[cfg(not(target_os = "android"))]
+    let _ = std::fs::remove_dir_all(cache_dir.join("updates"));
 }
 
-async fn download_from_candidate(
+#[tauri::command]
+pub async fn download_android_update(
+    app: tauri::AppHandle,
+    expected_tag: String,
+    on_progress: tauri::ipc::Channel<Value>,
+) -> Result<Value, String> {
+    #[cfg(target_os = "android")]
+    {
+        android::download(&app, &expected_tag, on_progress).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, expected_tag, on_progress);
+        Err("仅安卓标准版支持应用内下载更新".into())
+    }
+}
+
+#[tauri::command]
+pub fn cancel_android_update() {
+    #[cfg(target_os = "android")]
+    android::cancel();
+}
+
+struct ApkTransfer<'a> {
+    control: &'a DownloadControl,
     seq: u64,
-    source_label: &str,
-    candidate_url: &str,
+    source: &'a str,
     attempt: usize,
     total_attempts: usize,
-    part_path: &Path,
     expected_size: Option<u64>,
-    expected_sha256: Option<&str>,
-    on_progress: &tauri::ipc::Channel<Value>,
-) -> Result<(u64, String), String> {
-    ensure_active(seq)?;
-    let _ = on_progress.send(json!({
-        "phase": "connecting",
-        "source": source_label,
-        "attempt": attempt,
-        "totalAttempts": total_attempts,
-        "downloaded": 0_u64,
-        "total": expected_size,
-        "percent": 0_u8,
-    }));
+    expected_sha256: Option<&'a str>,
+    on_progress: &'a tauri::ipc::Channel<Value>,
+}
 
-    let connect_fut = get_with_doh_fallback(
-        candidate_url,
-        Duration::from_secs(300),
-        Some("application/octet-stream"),
-    );
-    let mut resp = tokio::select! {
-        _ = CANCEL_NOTIFY.notified() => return Err("下载已取消".into()),
-        res = tokio::time::timeout(Duration::from_secs(12), connect_fut) => {
-            res.map_err(|_| "连接超时".to_string())??
+impl ApkTransfer<'_> {
+    fn progress(&self, phase: &str, downloaded: u64, total: Option<u64>, percent: Option<u8>) {
+        let _ = self.on_progress.send(json!({
+            "phase": phase,
+            "source": self.source,
+            "attempt": self.attempt,
+            "totalAttempts": self.total_attempts,
+            "downloaded": downloaded,
+            "total": total,
+            "percent": percent,
+        }));
+    }
+
+    async fn connect<F>(&self, request: F) -> Result<reqwest::Response, String>
+    where
+        F: std::future::Future<Output = Result<reqwest::Response, String>>,
+    {
+        self.control.ensure_active(self.seq)?;
+        self.progress("connecting", 0, self.expected_size, Some(0));
+        tokio::select! {
+            _ = self.control.cancelled(self.seq) => Err("下载已取消".into()),
+            res = tokio::time::timeout(Duration::from_secs(12), request) => {
+                res.map_err(|_| "连接超时".to_string())?
+            }
         }
-    };
-    ensure_active(seq)?;
+    }
+}
+
+async fn stream_apk(
+    transfer: &ApkTransfer<'_>,
+    mut resp: reqwest::Response,
+    part_path: &Path,
+    write_error: &str,
+) -> Result<(u64, String), String> {
+    let ApkTransfer { control, seq, expected_size, expected_sha256, .. } = *transfer;
+    control.ensure_active(seq)?;
 
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -524,9 +612,9 @@ async fn download_from_candidate(
     let mut last_emit = Instant::now() - Duration::from_secs(1);
 
     loop {
-        ensure_active(seq)?;
+        control.ensure_active(seq)?;
         let next_chunk = tokio::select! {
-            _ = CANCEL_NOTIFY.notified() => return Err("下载已取消".into()),
+            _ = control.cancelled(seq) => return Err("下载已取消".into()),
             res = tokio::time::timeout(Duration::from_secs(15), resp.chunk()) => {
                 res.map_err(|_| "下载读取超时".to_string())?
                     .map_err(|e| crate::net::err_text(&e))?
@@ -557,27 +645,18 @@ async fn download_from_candidate(
             return Err("返回文件超出预期字节数".into());
         }
         hasher.update(&chunk);
-        file.write_all(&chunk)
-            .map_err(|_| "写入更新包失败（请检查电视存储空间）".to_string())?;
+        file.write_all(&chunk).map_err(|_| write_error.to_string())?;
 
         if last_emit.elapsed() >= Duration::from_millis(120) {
             last_emit = Instant::now();
             let percent = total
                 .filter(|&t| t > 0)
                 .map(|t| ((downloaded.saturating_mul(100)) / t).min(99) as u8);
-            let _ = on_progress.send(json!({
-                "phase": "downloading",
-                "source": source_label,
-                "attempt": attempt,
-                "totalAttempts": total_attempts,
-                "downloaded": downloaded,
-                "total": total,
-                "percent": percent,
-            }));
+            transfer.progress("downloading", downloaded, total, percent);
         }
     }
 
-    ensure_active(seq)?;
+    control.ensure_active(seq)?;
     if !magic_checked || downloaded < 4 {
         return Err("更新包不完整".into());
     }
@@ -587,15 +666,7 @@ async fn download_from_candidate(
         }
     }
 
-    let _ = on_progress.send(json!({
-        "phase": "verifying",
-        "source": source_label,
-        "attempt": attempt,
-        "totalAttempts": total_attempts,
-        "downloaded": downloaded,
-        "total": Some(downloaded),
-        "percent": 100_u8,
-    }));
+    transfer.progress("verifying", downloaded, Some(downloaded), Some(100));
 
     let digest = hasher.finish();
     let actual_sha256 = encode_hex(digest.as_ref());
@@ -626,8 +697,7 @@ pub async fn download_tv_update(
         None => None,
     };
 
-    let seq = DOWNLOAD_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
-    CANCEL_NOTIFY.notify_waiters();
+    let seq = TV_DOWNLOAD.begin();
 
     let cache_dir = app
         .path()
@@ -645,35 +715,26 @@ pub async fn download_tv_update(
     let mut failures = Vec::with_capacity(total_attempts);
 
     for (idx, (source_label, candidate_url)) in candidates.iter().enumerate() {
-        match download_from_candidate(
-            seq,
-            source_label,
-            candidate_url,
-            idx + 1,
-            total_attempts,
-            &part_path,
-            expected_size,
-            normalized_sha.as_deref(),
-            &on_progress,
-        )
-        .await
-        {
+        let transfer = ApkTransfer {
+            control: &TV_DOWNLOAD, seq, source: source_label,
+            attempt: idx + 1, total_attempts, expected_size,
+            expected_sha256: normalized_sha.as_deref(), on_progress: &on_progress,
+        };
+        let result = async {
+            let response = transfer.connect(get_with_doh_fallback(
+                candidate_url, Duration::from_secs(300), Some("application/octet-stream"),
+            )).await?;
+            stream_apk(&transfer, response, &part_path, "写入更新包失败（请检查电视存储空间）").await
+        }.await;
+        match result {
             Ok((bytes, sha256)) => {
-                if let Err(err) = ensure_active(seq) {
+                if let Err(err) = TV_DOWNLOAD.ensure_active(seq) {
                     let _ = std::fs::remove_file(&part_path);
                     return Err(err);
                 }
                 std::fs::rename(&part_path, &final_path)
                     .map_err(|_| "准备安装包文件失败".to_string())?;
-                let _ = on_progress.send(json!({
-                    "phase": "ready",
-                    "source": source_label,
-                    "attempt": idx + 1,
-                    "totalAttempts": total_attempts,
-                    "downloaded": bytes,
-                    "total": Some(bytes),
-                    "percent": 100_u8,
-                }));
+                transfer.progress("ready", bytes, Some(bytes), Some(100));
                 crate::playback_log::record(
                     "updater.tv_downloaded",
                     json!({
@@ -691,7 +752,7 @@ pub async fn download_tv_update(
             }
             Err(err) => {
                 let _ = std::fs::remove_file(&part_path);
-                if DOWNLOAD_SEQ.load(Ordering::Acquire) != seq || err == "下载已取消" {
+                if TV_DOWNLOAD.ensure_active(seq).is_err() || err == "下载已取消" {
                     return Err("下载已取消".into());
                 }
                 failures.push(format!("{source_label}: {err}"));

@@ -1,9 +1,10 @@
 import { Button } from "../../shared/ui/ios/controls";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useStore, type Tab } from "../../shared/model/store";
 import { APP_VERSION } from "../../shared/api/api";
 import { Avatar } from "../../shared/ui/ui";
+import AppUpdateDot from "../../shared/ui/AppUpdateDot";
 import {
   IClose, IGrid, IGridF, IHome, IHomeF, IMinus, IMoon, IRestore, ISearch, ISettings, ISidebar,
   ISquare, ISun, ITrophy, IUser, IUserF, Logo,
@@ -67,6 +68,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
 }
 
 export function DesktopRail({ collapsed }: { collapsed: boolean }) {
+  const updateDescription = useId();
   const { tab, setTab, user, setLoginOpen, openRootPage, platform, stack, capabilities, activeSource } = useStore();
   /* 从侧栏进入的栈页（排行榜 / 设置）接管高亮，否则「我的」会一直亮着，看起来不像独立页面 */
   const root = stack[0];
@@ -118,10 +120,10 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
               <span className="win-nav-copy">{tr("排行榜")}</span>
             </Button>
           )}
-          <Button aria-label={tr("设置")} className={`win-nav-item ${railPage === "settings" ? "is-selected" : ""}`}
+          <Button aria-label={tr("设置")} aria-describedby={updateDescription} className={`win-nav-item ${railPage === "settings" ? "is-selected" : ""}`}
             aria-current={railPage === "settings" ? "page" : undefined}
             onClick={() => { if (railPage !== "settings" || stack.length > 1) openRootPage({ kind: "settings" }); }}>
-            <span className="win-nav-symbol"><ISettings size={21} strokeWidth={1.7} /></span>
+            <span className="win-nav-symbol relative"><ISettings size={21} strokeWidth={1.7} /><AppUpdateDot descriptionId={updateDescription} /></span>
             <span className="win-nav-copy">{tr("设置")}</span>
           </Button>
         </div>

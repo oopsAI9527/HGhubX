@@ -53,7 +53,7 @@ let state: TvUpdaterSnapshot = {
   error: "",
 };
 
-let bootChecked = false;
+let pendingCheck: Promise<boolean> | null = null;
 const listeners = new Set<() => void>();
 const subscribe = (fn: () => void) => {
   listeners.add(fn);
@@ -83,14 +83,14 @@ export function summarizeReleaseNotes(notes?: string): string[] {
 
 const snap = () => state;
 
-export async function checkTvUpdate(manual = true): Promise<void> {
-  if (snap().status === "checking" || snap().status === "downloading") return;
-  if (manual) {
+export function checkTvUpdate(manual = true): Promise<boolean> {
+  if (snap().status === "downloading") return Promise.resolve(false);
+  if (manual && snap().status !== "checking") {
     emit({ status: "checking", error: "", installerMessage: "" });
   }
-  try {
-    const info = await api.checkUpdate({ edition: "tv", currentVersion: APP_VERSION });
-    if (snap().status === "downloading") return;
+  if (pendingCheck) return pendingCheck;
+  pendingCheck = api.checkUpdate({ edition: "tv", currentVersion: APP_VERSION }).then(info => {
+    if (snap().status === "downloading") return false;
     const keepDownloaded =
       Boolean(info.has_update && info.asset?.url && snap().downloadedUrl === info.asset.url) &&
       window.HGhubXTvInstaller?.hasCachedUpdate?.() !== false;
@@ -99,20 +99,15 @@ export async function checkTvUpdate(manual = true): Promise<void> {
       status: keepDownloaded ? "downloaded" : info.has_update ? "available" : "up-to-date",
       error: "",
     });
-  } catch (e) {
-    if (!manual || snap().status === "downloading") return;
-    const msg = e instanceof Error ? e.message : String(e);
-    emit({
-      status: snap().info?.has_update ? "available" : "error",
-      error: msg,
-    });
-  }
-}
-
-export function bootCheckTvUpdate(): void {
-  if (bootChecked) return;
-  bootChecked = true;
-  void checkTvUpdate(false);
+    return true;
+  }).catch((e: unknown) => {
+    if (snap().status === "checking") {
+      const msg = e instanceof Error ? e.message : String(e);
+      emit({ status: snap().info?.has_update ? "available" : "error", error: msg });
+    }
+    return false;
+  }).finally(() => { pendingCheck = null; });
+  return pendingCheck;
 }
 
 export function installCachedTvUpdate(): string {

@@ -9,6 +9,8 @@ import { runBack, subscribeNativeBack, syncOhosBackIntercept, useHasBackConsumer
 import { useEdgeSwipeBack } from "../shared/ui/hooks/useEdgeSwipeBack";
 import { usePendingDeepLink } from "../shared/lib/deepLink";
 import { AppProvider, useStore } from "../shared/model/store";
+import { checkAppUpdateInBackground } from "../shared/model/appUpdater";
+import { watchUpdateChecks } from "../shared/lib/updateSchedule";
 import { initAutoLine } from "../shared/network/autoLine";
 import { tr, useLocale } from "../shared/i18n";
 import { Button } from "../shared/ui/ios/controls";
@@ -138,6 +140,8 @@ function SourceGate() {
   const { sourceState, activeSource, refreshSourceState, oledGuard } = useStore();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [wide, setWide] = useState(() => window.innerWidth >= 860);
+
+  useEffect(() => watchUpdateChecks(checkAppUpdateInBackground), []);
 
   useEffect(() => {
     const onResize = () => setWide(window.innerWidth >= 860);

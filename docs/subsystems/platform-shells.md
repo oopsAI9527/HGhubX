@@ -153,7 +153,16 @@ loopback、Windows 的自定义标题栏与注册表代理判断、Android 的 W
    键盘收起后清除 `--native-ime-overlap`。`LoginModal` 启用该边距，弹层在键盘上方滚动，
    可在键盘保持展开时将密码框和提交按钮滚到可见位置；弹层缩小时将被裁切的已聚焦输入框带回屏内。
    其他弹层、TV 版和 iOS 不使用这条路径。
-9. Android TV 版应用内一键更新：[`src-tauri/src/updater.rs`](../../src-tauri/src/updater.rs) 与
+9. Android 标准版应用内更新：[`updater/android.rs`](../../src-tauri/src/updater/android.rs)
+   承接 [`updater.rs`](../../src-tauri/src/updater.rs) 的 `download_android_update`；命令仅接收界面已展示的标签和进度通道；后台重新从官方 GitHub 获取正式
+   Release，在标签仍相同且高于当前版本时匹配本机 ABI。元数据必须含有效大小和 SHA-256，下载只访问
+   GitHub 官方资产及其受限的 HTTPS 重定向目标。校验通过后原子写入私有缓存
+   `updates/hghubx-android-update.apk`；支持取消，启动和清缓存时清除旧包。
+   [`patch-android-splash.mjs`](../../scripts/patch-android-splash.mjs) 配置独立且不导出的
+   `FileProvider`；仅通过无参 `installCachedUpdate()` 检查这个固定文件的包名、签名与更高版本号，
+   将单个 URI 以只读授权交给系统安装器。首次授权后返回应用会重新检查；用户仍须确认安装。
+   `com.hghubx.app` 和 `com.hghubx.tv` 的安装包不能互用。
+10. Android TV 版应用内一键更新：[`src-tauri/src/updater.rs`](../../src-tauri/src/updater.rs) 与
    [`src-tauri/src/api/update.rs`](../../src-tauri/src/api/update.rs) 提供 `check_update`
    （`edition="tv"` 时检索本仓库 `tv-v*` 或含 `HGhubX-TV_*.apk` 的正式 Release，并按设备架构挑选
    APK 及提取 `size`/`sha256`）、`download_tv_update` 与 `cancel_tv_update`。下载目标固定限制为
