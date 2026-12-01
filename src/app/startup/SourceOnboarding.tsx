@@ -216,9 +216,8 @@ export default function SourceOnboarding({
             )}
           </Surface>
 
-          <Surface className="rounded-(--r-md) bg-s2 p-2 space-y-2">
-            <ProjectFeedbackButton channel="issues" />
-            <ProjectFeedbackButton channel="telegram" className="px-2.5" />
+          <Surface className="rounded-(--r-md) bg-s2 p-2">
+            <ProjectFeedbackButton />
           </Surface>
 
           <Surface className="rounded-(--r-md) bg-s2 p-3.5 flex items-center justify-between gap-3">

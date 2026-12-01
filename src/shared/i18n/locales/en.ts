@@ -109,7 +109,6 @@ const en: Record<string, string> = {
   "共 {0} 集": "{0} Eps total",
   "关": "Off",
   "关于 HGhubX": "About HGhubX",
-  "加入 TG 反馈群": "Join the Telegram feedback group",
   "关注": "Following",
   "关注失败，请重试": "Follow failed, please retry",
   "关注流加载失败": "Failed to load following feed",

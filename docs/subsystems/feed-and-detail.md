@@ -178,9 +178,8 @@ Feed 负责列表播放页的条目位置、详情/帖子读取、标签门、�
   「发现新版本」将发布说明的标题、列表和常用行内格式渲染为应用内文本，不执行说明中的 HTML，也不改变「前往下载」入口。
 
 - 标准版首页未启用视频源时，[「导入视频源」](../../src/app/startup/SourceOnboarding.tsx)的导入区下方提供
-  醒目的「导入遇到问题？」入口，打开项目的 GitHub Issues 列表；导入页和
-  [「关于 HGhubX」](../../src/features/settings/Settings.tsx)均提供「加入 TG 反馈群」。
-  两个固定 HTTPS 地址均交由系统打开；打开失败时尝试复制相应地址，不改变导入、订阅或设置状态。
+  醒目的「导入遇到问题？」入口，交由系统打开项目的 GitHub Issues 列表；打开失败时尝试复制该地址，
+  不改变导入、订阅或设置状态。[「关于 HGhubX」](../../src/features/settings/Settings.tsx)保留项目仓库入口。
 
 ## 验证命令
 
