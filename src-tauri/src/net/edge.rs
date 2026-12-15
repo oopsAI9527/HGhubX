@@ -1,7 +1,7 @@
 //! Generic media byte download with retry and DNS fallback (no site-specific API envelope).
 
 use super::redact::heal_client;
-use crate::media_fetch::ERR_RESPONSE_TOO_LARGE;
+use crate::media_fetch::is_response_size_error;
 use super::{MEDIA_DNS_ROUTES, NEXT_REQUEST};
 #[cfg(test)]
 use crate::network_policy;
@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub(super) fn retryable_error(error: &str) -> bool {
-    if error == "401" || error == ERR_RESPONSE_TOO_LARGE {
+    if error == "401" || is_response_size_error(error) {
         return false;
     }
     if let Some(status) = error

@@ -7,12 +7,25 @@ use std::time::{Duration, Instant};
 
 pub(crate) const MAX_FETCH_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const ERR_RESPONSE_TOO_LARGE: &str = "media response exceeds size limit";
+pub(crate) const ERR_RESPONSE_EXCEEDS_DECLARED_LENGTH: &str =
+    "media response exceeds declared length";
 const MAX_RESUME_REQUESTS: usize = 64;
+
+pub(crate) fn is_response_size_error(error: &str) -> bool {
+    error == ERR_RESPONSE_TOO_LARGE || error == ERR_RESPONSE_EXCEEDS_DECLARED_LENGTH
+}
 
 #[derive(Clone, Copy)]
 struct ContentRange {
     start: u64,
+    end: u64,
     total: u64,
+}
+
+impl ContentRange {
+    fn span_len(self) -> Option<u64> {
+        self.end.checked_sub(self.start)?.checked_add(1)
+    }
 }
 
 pub(crate) struct FetchBody {
@@ -38,7 +51,7 @@ fn parse_content_range(value: &str) -> Option<ContentRange> {
     if end < start || end >= total {
         return None;
     }
-    Some(ContentRange { start, total })
+    Some(ContentRange { start, end, total })
 }
 
 fn strong_etag(value: &reqwest::header::HeaderValue) -> Option<String> {
@@ -47,6 +60,20 @@ fn strong_etag(value: &reqwest::header::HeaderValue) -> Option<String> {
         return None;
     }
     Some(value.to_string())
+}
+
+fn uses_identity_encoding(resp: &reqwest::Response) -> bool {
+    resp.headers()
+        .get_all(reqwest::header::CONTENT_ENCODING)
+        .iter()
+        .all(|value| {
+            value.to_str().ok().is_some_and(|raw| {
+                raw.split(',').all(|token| {
+                    let token = token.trim();
+                    token.is_empty() || token.eq_ignore_ascii_case("identity")
+                })
+            })
+        })
 }
 
 /// 不可信媒体 GET 的统一入口；自动重定向被关闭，每一跳重新检查 URL、DNS 并固定解析地址。
@@ -137,6 +164,7 @@ pub(crate) async fn fetch_body(
 
         let rounds = if resume { MAX_RESUME_REQUESTS + 1 } else { 1 };
         for resume_round in 0..rounds {
+            let round_start_len = bytes.len();
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err("NET_TIMEOUT".into());
@@ -144,7 +172,7 @@ pub(crate) async fn fetch_body(
             let mut resp = crate::media_referer::get_with_fallback_for_range(
                 url,
                 resource,
-                attempt.saturating_add(resume_round as u32),
+                attempt,
                 timeout.min(remaining),
                 deadline,
                 public_dns,
@@ -176,11 +204,13 @@ pub(crate) async fn fetch_body(
                     .and_then(|v| v.to_str().ok())
                     .map(|s| s.to_string())
             });
-            if resp
-                .content_length()
-                .is_some_and(|n| n > MAX_FETCH_BYTES as u64)
-            {
+            let content_length = resp.content_length();
+            if content_length.is_some_and(|n| n > MAX_FETCH_BYTES as u64) {
                 return Err(ERR_RESPONSE_TOO_LARGE.into());
+            }
+            let identity_encoding = uses_identity_encoding(&resp);
+            if resume && !identity_encoding {
+                return Err("NET_MEDIA_RESUME_VALIDATION_FAILED".into());
             }
 
             let response_range = resp
@@ -188,6 +218,9 @@ pub(crate) async fn fetch_body(
                 .get(reqwest::header::CONTENT_RANGE)
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_content_range);
+            let range_length_matches = response_range
+                .and_then(ContentRange::span_len)
+                .is_some_and(|len| content_length == Some(len));
             let response_etag = resp
                 .headers()
                 .get(reqwest::header::ETAG)
@@ -200,14 +233,18 @@ pub(crate) async fn fetch_body(
                     || parsed.start != bytes.len() as u64
                     || expected_total != Some(parsed.total)
                     || expected_etag != response_etag
+                    || !range_length_matches
                 {
                     return Err("NET_MEDIA_RESUME_VALIDATION_FAILED".into());
                 }
             } else {
+                if resume && response_range.is_some() && !range_length_matches {
+                    return Err("NET_MEDIA_RESUME_VALIDATION_FAILED".into());
+                }
                 let total = response_range
                     .filter(|parsed| parsed.start == 0)
                     .map(|parsed| parsed.total)
-                    .or_else(|| resp.content_length());
+                    .or(content_length);
                 if total.is_some_and(|total| total > MAX_FETCH_BYTES as u64) {
                     return Err(ERR_RESPONSE_TOO_LARGE.into());
                 }
@@ -217,6 +254,14 @@ pub(crate) async fn fetch_body(
                     return Err("NET_MEDIA_RESUME_RANGE_INVALID".into());
                 }
             }
+            if resume_round == 0 {
+                if let Some(total) = expected_total {
+                    let cap = usize::try_from(total)
+                        .unwrap_or(MAX_FETCH_BYTES)
+                        .min(8 * 1024 * 1024);
+                    bytes.reserve(cap);
+                }
+            }
 
             let body_budget = deadline.saturating_duration_since(Instant::now());
             if body_budget.is_zero() {
@@ -224,8 +269,12 @@ pub(crate) async fn fetch_body(
             }
             let read_result = tokio::time::timeout(body_budget, async {
                 while let Some(chunk) = resp.chunk().await.map_err(|e| err_text(&e))? {
-                    if bytes.len().saturating_add(chunk.len()) > MAX_FETCH_BYTES {
+                    let next_len = bytes.len().saturating_add(chunk.len());
+                    if next_len > MAX_FETCH_BYTES {
                         return Err(ERR_RESPONSE_TOO_LARGE.into());
+                    }
+                    if expected_total.is_some_and(|total| next_len as u64 > total) {
+                        return Err(ERR_RESPONSE_EXCEEDS_DECLARED_LENGTH.into());
                     }
                     crate::media_stats::record_rx(chunk.len() as u64);
                     bytes.extend_from_slice(&chunk);
@@ -246,9 +295,10 @@ pub(crate) async fn fetch_body(
             let read_error = read_result.err();
             let can_resume = resume
                 && read_error.as_deref() != Some(ERR_RESPONSE_TOO_LARGE)
+                && read_error.as_deref() != Some(ERR_RESPONSE_EXCEEDS_DECLARED_LENGTH)
                 && expected_total.is_some()
                 && expected_etag.is_some()
-                && !bytes.is_empty()
+                && bytes.len() > round_start_len
                 && resume_round + 1 < rounds
                 && Instant::now() < deadline;
             if !can_resume {

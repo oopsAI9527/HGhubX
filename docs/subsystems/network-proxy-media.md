@@ -17,9 +17,10 @@
   `with_retry()`、`fetch_bytes()`、`fetch_bytes_with_url()`；带可选 Range/If-Range 的逐跳媒体 GET 与
   可续传正文读取在 [`src-tauri/src/media_fetch.rs`](../../src-tauri/src/media_fetch.rs) 的
   `get_with_dns_headers()`、`fetch_body()`。普通媒体分片在响应体中途截断且拥有强
-  ETag 与可信总长度时，按已收字节通过单区间 Range/If-Range 在同一请求预算内续传。续传会严格校验
-  Content-Range、总长度、ETag、最终地址和大小上限。校验失败则沿原有重试路径退出。清单、图片与带
-  最终地址的清单读取不启用续传。所有流式分块读取继续向
+  ETag 与可信总长度时，按已收字节通过单区间 Range/If-Range 在同一请求预算内续传。续传仅接受
+  identity 编码响应，严格校验 Content-Range、与实际 Content-Length 一致的总长度、ETag、最终地址
+  和大小上限；超过声明总长度或单轮没有新增字节时立即退出内层续传，交外层重试并退避。校验与续传
+  协议错误不触发公网 DNS 回退。清单、图片与带最终地址的清单读取不启用续传。所有流式分块读取继续向
   [`src-tauri/src/media_stats.rs`](../../src-tauri/src/media_stats.rs) 的无锁原子计数器 `MEDIA_RX_BYTES`
   累计接收字节，供前端缓冲态经 `media_rx_bytes` 计算实时网速；`edge_redirect_target()` 仅用于
   `#[cfg(test)]`）。

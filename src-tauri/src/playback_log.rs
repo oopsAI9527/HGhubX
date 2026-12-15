@@ -15,6 +15,7 @@ use crate::logging::{
     read_tail_window, set_debug_file_limit, trim_debug_files, trim_rotated_pair,
     DEFAULT_LOG_LIMIT_MB,
 };
+use crate::media_fetch::is_response_size_error;
 use tauri::Manager;
 
 // 文件分享/导出通道按文件保留最新尾部保护上限（兼容大上限与无上限模式，防止异常大文件撑爆内存）。
@@ -276,6 +277,8 @@ pub fn error_kind(error: &str) -> &'static str {
         || error.contains("重定向")
     {
         "redirect_error"
+    } else if error.starts_with("NET_MEDIA_RESUME_") || is_response_size_error(error) {
+        "media_protocol_error"
     } else {
         "transport_error"
     }
