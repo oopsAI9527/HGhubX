@@ -1786,6 +1786,34 @@ pub(crate) async fn get_with_fallback_for(
     is_image: bool,
     identity_encoding: bool,
 ) -> Result<reqwest::Response, String> {
+    get_with_fallback_for_range(
+        url,
+        resource,
+        attempt,
+        timeout,
+        deadline,
+        public_dns,
+        is_image,
+        identity_encoding,
+        None,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn get_with_fallback_for_range(
+    url: &str,
+    resource: &str,
+    attempt: u32,
+    timeout: Duration,
+    deadline: Instant,
+    public_dns: bool,
+    is_image: bool,
+    identity_encoding: bool,
+    range: Option<&str>,
+    if_range: Option<&str>,
+) -> Result<reqwest::Response, String> {
     let base_origin = crate::net::base();
     let initial_target = url::Url::parse(url).ok();
     let mut resolved = if is_image {
@@ -1794,12 +1822,14 @@ pub(crate) async fn get_with_fallback_for(
         resolve_media_headers(&base_origin, url, initial_target.as_ref())
     };
     resolved.identity_encoding = identity_encoding;
-    let mut resp = crate::net::get_with_dns_headers(
+    let mut resp = crate::net::get_with_dns_headers_extra(
         url,
         timeout,
         None,
         &resolved,
         public_dns,
+        range,
+        if_range,
     )
     .await?;
     if !resolved.custom_referer
@@ -1825,12 +1855,14 @@ pub(crate) async fn get_with_fallback_for(
         if retry_remaining >= Duration::from_secs(2) {
             let retry_timeout = retry_remaining.min(Duration::from_secs(if is_image { 6 } else { 11 }));
             let without_ref = resolved.without_referer();
-            let retry_resp = crate::net::get_with_dns_headers(
+            let retry_resp = crate::net::get_with_dns_headers_extra(
                 url,
                 retry_timeout,
                 None,
                 &without_ref,
                 public_dns,
+                range,
+                if_range,
             )
             .await?;
             if retry_resp.status().is_success() {

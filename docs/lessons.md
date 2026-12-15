@@ -248,3 +248,5 @@
 1. 在对应子系统页确认这是当前行为变化，不是提案。
 2. 先验证旧代码可复现（新增常驻回归测试须先经维护者同意，见 `AGENTS.md` 不变量 11），并在本表新增一行。
 3. 来源列写真实 commit/PR 或代码路径；不确定的写“待核实”，不要猜编号。
+
+| 2026-12-15 | HLS 分片在响应中途断开后反复从头加载 | 上游返回可信总长度和强 ETag，但单次 HTTP 读取只收到前缀，播放器每次重试都会重新下载已收到的字节 | 普通媒体分片读取没有保留已收前缀，也没有使用 If-Range 续传 | 仅对普通媒体分片在同一请求预算内按已收偏移续传，并严格校验 206 的 Content-Range、总长度、强 ETag 和最终地址；清单、图片与无强校验器的响应沿原路径处理 | [`src-tauri/src/net/edge.rs`](../src-tauri/src/net/edge.rs)、[`src-tauri/src/media_referer.rs`](../src-tauri/src/media_referer.rs)、[`src-tauri/src/net/client.rs`](../src-tauri/src/net/client.rs)（真实截断样本与 PR 验证，常驻回归待核实） |

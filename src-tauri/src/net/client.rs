@@ -510,6 +510,18 @@ pub(crate) async fn get_with_dns_headers(
     headers: &crate::media_referer::ResolvedMediaHeaders,
     public_dns: bool,
 ) -> Result<reqwest::Response, String> {
+    get_with_dns_headers_extra(raw, timeout, accept, headers, public_dns, None, None).await
+}
+
+pub(crate) async fn get_with_dns_headers_extra(
+    raw: &str,
+    timeout: Duration,
+    accept: Option<&str>,
+    headers: &crate::media_referer::ResolvedMediaHeaders,
+    public_dns: bool,
+    range: Option<&str>,
+    if_range: Option<&str>,
+) -> Result<reqwest::Response, String> {
     tokio::time::timeout(timeout, async {
         let policy_error = |phase: &str, error: String| {
             if crate::playback_log::enabled() {
@@ -527,6 +539,12 @@ pub(crate) async fn get_with_dns_headers(
             let mut request = http.get(target.clone()).timeout(timeout);
             if let Some(value) = accept {
                 request = request.header("Accept", value);
+            }
+            if let Some(value) = range {
+                request = request.header(reqwest::header::RANGE, value);
+            }
+            if let Some(value) = if_range {
+                request = request.header(reqwest::header::IF_RANGE, value);
             }
             request = headers.apply(request, &target);
             let response = request.send().await.map_err(|e| err_text(&e))?;

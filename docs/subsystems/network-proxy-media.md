@@ -14,7 +14,13 @@
 ## 事实来源
 
 - 下载与重试：[`src-tauri/src/net/edge.rs`](../../src-tauri/src/net/edge.rs) 的 `retryable_error()`、
-  `with_retry()`、`fetch_bytes()`、`fetch_bytes_with_url()`（流式分块读取并向 [`src-tauri/src/media_stats.rs`](../../src-tauri/src/media_stats.rs) 的无锁原子计数器 `MEDIA_RX_BYTES` 累计接收字节，供前端缓冲态经 `media_rx_bytes` 计算实时网速；`edge_redirect_target()` 仅用于 `#[cfg(test)]`）。
+  `with_retry()`、`fetch_bytes()`、`fetch_bytes_with_url()`。普通媒体分片在响应体中途截断且拥有强
+  ETag 与可信总长度时，按已收字节通过单区间 Range/If-Range 在同一请求预算内续传。续传会严格校验
+  Content-Range、总长度、ETag、最终地址和大小上限。校验失败则沿原有重试路径退出。清单、图片与带
+  最终地址的清单读取不启用续传。所有流式分块读取继续向
+  [`src-tauri/src/media_stats.rs`](../../src-tauri/src/media_stats.rs) 的无锁原子计数器 `MEDIA_RX_BYTES`
+  累计接收字节，供前端缓冲态经 `media_rx_bytes` 计算实时网速；`edge_redirect_target()` 仅用于
+  `#[cfg(test)]`）。
 - 源沙箱 HTTP 与加密原语：[`src-tauri/src/source/runtime.rs`](../../src-tauri/src/source/runtime.rs) 的
   `host_http_request()`、`send_host_attempt()`、`run_crypto_op()`（`host.fetch` 与 `host.crypto`）。
 - 线路基准同步：[`src-tauri/src/net/line.rs`](../../src-tauri/src/net/line.rs) 的
