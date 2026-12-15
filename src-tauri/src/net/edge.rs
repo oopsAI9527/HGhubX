@@ -1,45 +1,13 @@
 //! Generic media byte download with retry and DNS fallback (no site-specific API envelope).
 
-use super::redact::{err_text, heal_client};
+use super::redact::heal_client;
+use crate::media_fetch::ERR_RESPONSE_TOO_LARGE;
 use super::{MEDIA_DNS_ROUTES, NEXT_REQUEST};
 #[cfg(test)]
 use crate::network_policy;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-
-const MAX_FETCH_BYTES: usize = 64 * 1024 * 1024;
-const ERR_RESPONSE_TOO_LARGE: &str = "media response exceeds size limit";
-const MAX_RESUME_REQUESTS: usize = 64;
-
-#[derive(Clone, Copy)]
-struct ContentRange {
-    start: u64,
-    end: u64,
-    total: u64,
-}
-
-fn parse_content_range(value: &str) -> Option<ContentRange> {
-    let value = value.trim();
-    let value = value.strip_prefix("bytes ")?;
-    let (span, total) = value.split_once('/')?;
-    let (start, end) = span.split_once('-')?;
-    let start = start.parse::<u64>().ok()?;
-    let end = end.parse::<u64>().ok()?;
-    let total = total.parse::<u64>().ok()?;
-    if end < start || end >= total {
-        return None;
-    }
-    Some(ContentRange { start, end, total })
-}
-
-fn strong_etag(value: &reqwest::header::HeaderValue) -> Option<String> {
-    let value = value.to_str().ok()?.trim();
-    if value.is_empty() || value.starts_with("W/") {
-        return None;
-    }
-    Some(value.to_string())
-}
 
 pub(super) fn retryable_error(error: &str) -> bool {
     if error == "401" || error == ERR_RESPONSE_TOO_LARGE {
@@ -175,124 +143,20 @@ async fn fetch_bytes_inner(
             if crate::playback_log::enabled() {
                 crate::playback_log::record("network.begin", json!({"request": request, "resource": res_id(), "attempt": attempt}));
             }
-            let mut status = None;
-            let mut headers_ms = None;
-            let result = async {
-                let mut bytes = Vec::new();
-                let mut expected_total = None;
-                let mut expected_etag = None;
-                let mut final_url = None;
-                let mut ctype = None;
-                let mut range = None;
-
-                for resume_round in 0..=if resume { MAX_RESUME_REQUESTS } else { 0 } {
-                    let mut resp = crate::media_referer::get_with_fallback_for_range(
-                        &url,
-                        &resource,
-                        attempt.saturating_add(resume_round as u32),
-                        attempt_timeout,
-                        deadline,
-                        using_public_dns,
-                        is_image,
-                        identity_encoding,
-                        range.as_deref(),
-                        expected_etag.as_deref(),
-                    )
-                    .await?;
-                    status = Some(resp.status().as_u16());
-                    headers_ms = headers_ms.or(Some(started.elapsed().as_millis() as u64));
-                    if !resp.status().is_success() {
-                        return Err(format!("HTTP {}", resp.status()));
-                    }
-
-                    let response_url = resp.url().to_string();
-                    if final_url.as_ref().is_some_and(|url| url != &response_url) {
-                        return Err("NET_MEDIA_RESUME_TARGET_CHANGED".into());
-                    }
-                    final_url.get_or_insert(response_url);
-                    ctype = ctype.or_else(|| {
-                        resp.headers()
-                            .get(reqwest::header::CONTENT_TYPE)
-                            .and_then(|v| v.to_str().ok())
-                            .map(|s| s.to_string())
-                    });
-                    if resp.content_length().is_some_and(|n| n > MAX_FETCH_BYTES as u64) {
-                        return Err(ERR_RESPONSE_TOO_LARGE.into());
-                    }
-
-                    let response_range = resp
-                        .headers()
-                        .get(reqwest::header::CONTENT_RANGE)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(parse_content_range);
-                    let response_etag = resp
-                        .headers()
-                        .get(reqwest::header::ETAG)
-                        .and_then(strong_etag);
-                    if range.is_some() {
-                        let Some(parsed) = response_range else {
-                            return Err("NET_MEDIA_RESUME_RANGE_INVALID".into());
-                        };
-                        if parsed.start != bytes.len() as u64
-                            || expected_total != Some(parsed.total)
-                            || expected_etag != response_etag
-                            || resp.status().as_u16() != 206
-                        {
-                            return Err("NET_MEDIA_RESUME_VALIDATION_FAILED".into());
-                        }
-                    } else {
-                        let total = response_range
-                            .filter(|parsed| parsed.start == 0)
-                            .map(|parsed| parsed.total)
-                            .or_else(|| resp.content_length());
-                        if total.is_some_and(|total| total > MAX_FETCH_BYTES as u64) {
-                            return Err(ERR_RESPONSE_TOO_LARGE.into());
-                        }
-                        expected_total = total;
-                        expected_etag = response_etag;
-                        if response_range.is_some_and(|parsed| parsed.start != 0) {
-                            return Err("NET_MEDIA_RESUME_RANGE_INVALID".into());
-                        }
-                    }
-
-                    let body_budget = deadline.saturating_duration_since(Instant::now());
-                    if body_budget.is_zero() {
-                        return Err("NET_TIMEOUT".to_string());
-                    }
-                    let read_result = tokio::time::timeout(body_budget, async {
-                        while let Some(chunk) = resp.chunk().await.map_err(|e| err_text(&e))? {
-                            if bytes.len().saturating_add(chunk.len()) > MAX_FETCH_BYTES {
-                                return Err(ERR_RESPONSE_TOO_LARGE.into());
-                            }
-                            crate::media_stats::record_rx(chunk.len() as u64);
-                            bytes.extend_from_slice(&chunk);
-                        }
-                        Ok::<(), String>(())
-                    })
-                    .await
-                    .map_err(|_| "NET_TIMEOUT".to_string())?;
-
-                    let complete = expected_total.map_or(true, |total| bytes.len() as u64 == total);
-                    if read_result.is_ok() && complete {
-                        return Ok((final_url.unwrap_or(url.clone()), ctype, bytes));
-                    }
-                    if !resume
-                        || expected_total.is_none()
-                        || expected_etag.is_none()
-                        || bytes.is_empty()
-                        || resume_round == MAX_RESUME_REQUESTS
-                    {
-                        return Err(read_result.err().unwrap_or_else(|| "NET_MEDIA_TRUNCATED".into()));
-                    }
-                    let total = expected_total.unwrap();
-                    if bytes.len() as u64 >= total {
-                        return Err("NET_MEDIA_TRUNCATED".into());
-                    }
-                    range = Some(format!("bytes={}-{}", bytes.len(), total - 1));
-                }
-                Err("NET_MEDIA_TRUNCATED".into())
-            }
+            let crate::media_fetch::FetchAttempt { result, status, headers_ms } = crate::media_fetch::fetch_body(
+                &url,
+                &resource,
+                attempt,
+                attempt_timeout,
+                deadline,
+                using_public_dns,
+                is_image,
+                identity_encoding,
+                resume,
+                started,
+            )
             .await;
+            let result = result.map(|body| (body.final_url, body.content_type, body.bytes));
             if using_public_dns {
                 if let Ok(mut routes) = MEDIA_DNS_ROUTES.lock() {
                     if result.is_ok() {

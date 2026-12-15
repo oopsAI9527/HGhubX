@@ -29,6 +29,7 @@ mod media;
 mod media_cenc;
 mod media_decrypt;
 mod media_dns;
+mod media_fetch;
 mod media_prefetch;
 mod media_range;
 mod media_referer;

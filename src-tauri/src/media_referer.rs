@@ -1822,7 +1822,7 @@ pub(crate) async fn get_with_fallback_for_range(
         resolve_media_headers(&base_origin, url, initial_target.as_ref())
     };
     resolved.identity_encoding = identity_encoding;
-    let mut resp = crate::net::get_with_dns_headers_extra(
+    let mut resp = crate::media_fetch::get_with_dns_headers(
         url,
         timeout,
         None,
@@ -1855,7 +1855,7 @@ pub(crate) async fn get_with_fallback_for_range(
         if retry_remaining >= Duration::from_secs(2) {
             let retry_timeout = retry_remaining.min(Duration::from_secs(if is_image { 6 } else { 11 }));
             let without_ref = resolved.without_referer();
-            let retry_resp = crate::net::get_with_dns_headers_extra(
+            let retry_resp = crate::media_fetch::get_with_dns_headers(
                 url,
                 retry_timeout,
                 None,
