@@ -25,6 +25,7 @@ import {
   shuffle,
   writeKnownPages,
 } from "./homeRandom";
+import { deleteHomeSnapshot, readHomeSnapshot, writeHomeSnapshot } from "./homeSnapshotCache";
 
 const loadFeed = () => import("./Feed");
 const Feed = lazy(loadFeed);
@@ -165,14 +166,17 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
   const pinnedTags = useMemo(() => pinnedTagNamesForSource(preferences, sourceId), [preferences, sourceId]);
   const pinnedKey = useMemo(() => [...pinnedTags].sort().join("\0"), [pinnedTags]);
   const feedScope = `${accountScope}:${lineEpoch}:${pinnedKey}`;
+  const userKey = accountScope.startsWith("user:") ? accountScope.split(":").slice(0, 2).join(":") : "guest";
+  const snapshotKey = sourceId ? `${sourceId}@${sourceRev}:${userKey}:${pinnedKey}` : "";
+  const [initialSnap] = useState(() => (snapshotKey ? readHomeSnapshot(snapshotKey) : null));
   const filtering = !preferences.paused && (preferences.blockedTags.length > 0 || preferences.hideUntagged);
   const [excluded, setExcluded] = useState<{ revision: number; epoch: number; ids: number[] }>({ revision, epoch: lineEpoch, ids: [] });
   const autoFill = useRef(1);
   useEffect(() => { autoFill.current = 1; }, [revision, lineEpoch, pinnedKey]);
-  const [items, setItems] = useState<VideoCard[]>([]);
+  const [items, setItems] = useState<VideoCard[]>(() => initialSnap?.items ?? []);
   const [refreshCycle, setRefreshCycle] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState(() => initialSnap?.done ?? false);
   const [error, setError] = useState("");
   const siteAccessAttempt = useRef<SiteAccessAttempt | null>(null);
   const [visibleAttempt, setVisibleAttempt] = useState<SiteAccessAttempt | null>(null);
@@ -185,10 +189,10 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
   const activeRef = useRef(active);
   activeRef.current = active;
   const mounted = useRef(false);
-  const attemptedScope = useRef<string | null>(null);
-  const feedDeckRef = useRef<number[]>([]);
-  const feedVisitedRef = useRef(new Set<number>());
-  const lastFeedFirstPageRef = useRef(0);
+  const attemptedScope = useRef<string | null>(initialSnap ? feedScope : null);
+  const feedDeckRef = useRef<number[]>(initialSnap ? [...initialSnap.feedDeck] : []);
+  const feedVisitedRef = useRef(new Set<number>(initialSnap ? initialSnap.feedVisited : []));
+  const lastFeedFirstPageRef = useRef(initialSnap?.lastFirstPage ?? 0);
   const pinnedDeckRef = useRef<PinnedDeckState>({
     decks: new Map(),
     visited: new Map(),
@@ -213,6 +217,8 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
   const pinnedKeyRef = useRef(pinnedKey);
   const feedScopeRef = useRef(feedScope);
   feedScopeRef.current = feedScope;
+  const snapshotKeyRef = useRef(snapshotKey);
+  snapshotKeyRef.current = snapshotKey;
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
@@ -263,6 +269,7 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
     if (reset) {
       attemptedScope.current = requestScope;
       resetDecks();
+      if (options?.manual && snapshotKeyRef.current) deleteHomeSnapshot(snapshotKeyRef.current);
     }
     let retryAfterScopeChange = false;
     loadingRef.current = true;
@@ -339,11 +346,21 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
       }
       rememberRecentHomeIds(recentKey, ordered.map((x) => x.id));
       firstPageOutcome = ordered.length ? "ok" : "empty";
-      setItems((prev) => {
-        const base = reset ? [] : prev;
-        const seen = new Set(base.map((x) => x.id));
-        return [...base, ...ordered.filter((x) => !seen.has(x.id))];
-      });
+      const base = reset ? [] : itemsRef.current;
+      const seen = new Set(base.map((x) => x.id));
+      const nextItems = [...base, ...ordered.filter((x) => !seen.has(x.id))];
+      itemsRef.current = nextItems;
+      setItems(nextItems);
+      if (snapshotKeyRef.current && nextItems.length > 0) {
+        writeHomeSnapshot(snapshotKeyRef.current, {
+          items: nextItems,
+          done: nextDone,
+          lastFirstPage: lastFeedFirstPageRef.current,
+          feedDeck: [...feedDeckRef.current],
+          feedVisited: [...feedVisitedRef.current],
+          savedAt: Date.now(),
+        });
+      }
       if (reset && options?.manual && ordered.length > 0) {
         setRefreshCycle((cycle) => cycle + 1);
         toast(tr("feed.refreshedRecommendations"), "info", HOME_REFRESH_TOAST_TAG);

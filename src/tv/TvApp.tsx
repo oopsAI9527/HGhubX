@@ -10,6 +10,7 @@ import { IHome, IGrid, ISearch, IStar, ISettings, ILayers, IChevronDown, Logo } 
 import { useContentPreferences } from "../shared/model/contentPreferences";
 import { sourceDisplayName } from "../shared/model/sourceOrganization";
 import { useSourceOrganization } from "../shared/model/useSourceOrganization";
+import { pruneRecentSourceIds, recordRecentSourceId } from "../shared/storage/storage";
 import { contentKey, type TvContent, type TvProgress } from "./model";
 import { useTvActions, useTvFavorite, useTvLibraryEntry, useTvSource } from "./TvProvider";
 import { focusContent, registerRemoteInterceptor, rememberFocus, restoreFocus, subscribeRemoteActivity, useRemoteScope } from "./remote";
@@ -203,6 +204,12 @@ export default function TvApp(){
   }),[activeSource]);
   const defaultTab=enabledNav[0]?.id??"library";
   const prevSourceId=useRef<string|null>(null);
+  useEffect(()=>{
+    if(sourceState&&sourceState!=="unsupported"){
+      pruneRecentSourceIds(new Set(sourceState.sources.map((s)=>s.id)));
+    }
+    if(activeSource?.id)recordRecentSourceId(activeSource.id);
+  },[sourceState,activeSource?.id]);
   // TV 版广告过滤偏好存于本端，Rust 默认关闭：仅已开启时启动同步一次，默认关闭零启动 IPC。
   useEffect(()=>{
     if(playback.hlsAdFilter){
@@ -329,6 +336,14 @@ export default function TvApp(){
       })
       .finally(()=>{favoriteSwitchBusyRef.current=false;});
   },[activeSource?.id,actions]);
+  const openCrossSourceContent=useCallback((sourceId:string,content:TvContent)=>{
+    const targetId=sourceId.trim();
+    if(!targetId||targetId===activeSource?.id){
+      open(content);
+      return;
+    }
+    openFavoriteDirect({key:contentKey(content),content,favorite:false,sourceId:targetId});
+  },[activeSource?.id,open,openFavoriteDirect]);
   const navigate=useCallback((next:Tab)=>{
     if(next===navRef.current.tab&&navRef.current.stackLen===0){focusContent(pageRef.current);return;}
     rememberFocus(pageRef.current);setTab(next);setVisited(v=>v.includes(next)?v:[...v,next]);setStack([]);
@@ -420,7 +435,7 @@ export default function TvApp(){
         )}
         <TvErrorBoundary name={`tv-tab:${name}`} resetKeys={[name,tv.sourceKey]} onHome={name!==defaultTab?()=>navigate(defaultTab):undefined}>
           <TvTabActiveContext.Provider value={tab===name&&!current}>
-            {name==="home"&&<HomePage active={tab==="home"&&!current} onOpen={open}/>}{name==="browse"&&<BrowsePage active={tab==="browse"&&!current} onOpen={open}/>}{name==="search"&&<SearchPage key={tv.sourceKey} source={tv.source} paused={playing||tab!=="search"||!!current} allowVideos={!activeSource||activeSource.capabilities.home} allowPosts={!activeSource||activeSource.capabilities.posts} onOpen={open}/>}{name==="library"&&<LibraryPage active={tab==="library"&&!current} onOpen={open} onOpenFavorite={openFavoriteDirect} onGoHome={goHome}/>}{name==="settings"&&<SettingsPage active={tab==="settings"&&!current} requestedGroup={settingsGroupRequest}/>}
+            {name==="home"&&<HomePage active={tab==="home"&&!current} onOpen={open}/>}{name==="browse"&&<BrowsePage active={tab==="browse"&&!current} onOpen={open}/>}{name==="search"&&<SearchPage key={tv.sourceKey} source={tv.source} paused={playing||tab!=="search"||!!current} allowVideos={!activeSource||activeSource.capabilities.home} allowPosts={!activeSource||activeSource.capabilities.posts} onOpen={open} onOpenCrossSource={openCrossSourceContent}/>}{name==="library"&&<LibraryPage active={tab==="library"&&!current} onOpen={open} onOpenFavorite={openFavoriteDirect} onGoHome={goHome}/>}{name==="settings"&&<SettingsPage active={tab==="settings"&&!current} requestedGroup={settingsGroupRequest}/>}
           </TvTabActiveContext.Provider>
         </TvErrorBoundary>
       </div>)}

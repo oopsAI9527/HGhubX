@@ -519,6 +519,8 @@ export const api = {
     invoke<Detail>("source_video_detail", { sourceId, id }),
   sourcePostDetail: (sourceId: string, id: number): Promise<Post> =>
     invoke<Post>("source_post_detail", { sourceId, id }),
+  sourceSearch: <T = VideoCard>(sourceId: string, q: string, page = 1, size = 20, kind?: "video" | "post"): Promise<Paged<T>> =>
+    invoke<Paged<T>>("source_search", { sourceId, q, page, size, kind: kind ?? null }),
   browserVerifyFocus: () => invoke<void>("browser_verify_focus"),
   browserVerifyCancel: () => invoke<void>("browser_verify_cancel"),
   browserVerifyConfirm: () => invoke<boolean>("browser_verify_confirm"),

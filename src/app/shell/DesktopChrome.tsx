@@ -1,7 +1,11 @@
 import { Button } from "../../shared/ui/ios/controls";
-import { memo, useId } from "react";
-import { useAccount, useNavigation, useNavigationActions, usePlaybackChrome, usePreferences, useSourceState, type Tab } from "../../shared/model/store";
-import { APP_VERSION, platform } from "../../shared/api/api";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useAccount, useNavigation, useNavigationActions, usePlaybackChrome, usePreferences, useSourceState, useToast, type Tab } from "../../shared/model/store";
+import { api, APP_VERSION, platform } from "../../shared/api/api";
+import { notifySourceChanged } from "../../shared/lib/sourceEvents";
+import { organizationEntry, sourceDisplayName } from "../../shared/model/sourceOrganization";
+import { useSourceOrganization } from "../../shared/model/useSourceOrganization";
+import { readRecentSourceIds, RECENT_SOURCES_CHANGED_EVENT, STORAGE_KEYS } from "../../shared/storage/storage";
 import { Avatar } from "../../shared/ui/ui";
 import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
 import AppUpdateDot from "../../shared/ui/AppUpdateDot";
@@ -104,6 +108,83 @@ export const DesktopTitleBar = memo(function DesktopTitleBar({ collapsed, onTogg
   );
 });
 
+export const DesktopPinnedSources = memo(function DesktopPinnedSources() {
+  const { sourceState } = useSourceState();
+  const toast = useToast();
+  const organization = useSourceOrganization();
+  const [recentIds, setRecentIds] = useState<string[]>(() => readRecentSourceIds());
+  const [busyId, setBusyId] = useState("");
+  const busyRef = useRef(false);
+  useEffect(() => {
+    const refresh = () => setRecentIds(readRecentSourceIds());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEYS.recentSources || event.key === null) refresh();
+    };
+    window.addEventListener(RECENT_SOURCES_CHANGED_EVENT, refresh);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(RECENT_SOURCES_CHANGED_EVENT, refresh);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  const installed = sourceState && sourceState !== "unsupported" ? sourceState.sources : [];
+  const items = useMemo(() => {
+    if (installed.length <= 1) return [];
+    const pinned = installed.filter((src) => organizationEntry(organization, src.id).pinned && (src.active || !organizationEntry(organization, src.id).archived));
+    if (pinned.length > 0) return pinned.slice(0, 5);
+    if (installed.length > 2 && recentIds.length >= 2) {
+      const byId = new Map(installed.map((src) => [src.id, src]));
+      const out: typeof installed = [];
+      for (const id of recentIds) {
+        const src = byId.get(id);
+        if (!src || (!src.active && organizationEntry(organization, src.id).archived)) continue;
+        out.push(src);
+        if (out.length >= 4) break;
+      }
+      if (out.length >= 2) return out;
+    }
+    return [];
+  }, [installed, organization, recentIds]);
+  if (!items.length) return null;
+  const activate = (id: string, name: string, active: boolean) => {
+    if (busyRef.current || active) return;
+    busyRef.current = true;
+    setBusyId(id);
+    void api.sourceActivate(id)
+      .then((next) => {
+        notifySourceChanged(next);
+        toast(tr("settings.enabled", name), "ok");
+      })
+      .catch((error) => {
+        toast(error instanceof Error ? error.message : tr("network.switchFailed"), "info");
+      })
+      .finally(() => {
+        busyRef.current = false;
+        setBusyId("");
+      });
+  };
+  return (
+    <div className="win-quick-sources" role="group" aria-label={tr("source.quickSwitch")}>
+      {items.map((src) => {
+        const name = sourceDisplayName(src, organization);
+        return (
+          <Button
+            key={src.id}
+            type="button"
+            disabled={!!busyId}
+            aria-pressed={src.active}
+            title={name}
+            onClick={() => activate(src.id, name, src.active)}
+            className={`win-quick-source-btn pressable ${src.active ? "is-active" : ""}`}
+          >
+            <span className="truncate">{name}</span>
+          </Button>
+        );
+      })}
+    </div>
+  );
+});
+
 export const DesktopRail = memo(function DesktopRail({ collapsed, onOpenSourceSwitcher }: { collapsed: boolean; onOpenSourceSwitcher?: () => void }) {
   const updateDescription = useId();
   const { tab, setTab, openRootPage, stack } = useNavigation();
@@ -135,6 +216,7 @@ export const DesktopRail = memo(function DesktopRail({ collapsed, onOpenSourceSw
     <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label={tr("app.mainNavigation")}>
       <div className="win-sidebar-inner">
         <ActiveSourcePill variant="sidebar" collapsed={collapsed} onClick={onOpenSourceSwitcher} />
+        {!collapsed && <DesktopPinnedSources />}
         {capabilities.search && (
           <Button
             data-tab="search"

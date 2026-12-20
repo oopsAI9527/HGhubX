@@ -382,7 +382,7 @@ export function mergeSourceOrganization(
 }
 
 type StoredSourceOrgGroup = { id: string; name: string };
-type StoredSourceOrgEntry = { pinned: boolean; alias?: string; note: string; groupId: string | null };
+type StoredSourceOrgEntry = { pinned: boolean; archived?: boolean; alias?: string; note: string; groupId: string | null };
 type StoredSourceOrg = {
   version: 1;
   groups: StoredSourceOrgGroup[];
@@ -446,10 +446,14 @@ function readStoredSourceOrganization(): StoredSourceOrg | null {
       const validAlias =
         isRecord(entry) &&
         (entry.alias === undefined || (typeof entry.alias === "string" && entry.alias.length <= SOURCE_ALIAS_LIMIT));
+      const validArchived =
+        isRecord(entry) &&
+        (entry.archived === undefined || typeof entry.archived === "boolean");
       if (
         !id ||
         !isRecord(entry) ||
         !validAlias ||
+        !validArchived ||
         typeof entry.pinned !== "boolean" ||
         typeof entry.note !== "string" ||
         entry.note.length > SOURCE_NOTE_LIMIT ||
@@ -460,6 +464,7 @@ function readStoredSourceOrganization(): StoredSourceOrg | null {
       const alias = normalizeOrgAlias(entry.alias);
       entries[id] = {
         pinned: entry.pinned,
+        ...(entry.archived ? { archived: true } : {}),
         ...(alias ? { alias } : {}),
         note: entry.note,
         groupId: entry.groupId,
@@ -546,13 +551,20 @@ export function applyIncomingSourceOrganization(
     const alias = normalizeOrgAlias(entry.alias);
     const note = entry.note ?? "";
     const pinned = entry.pinned === true;
-    if (pinned || alias || note || groupId !== null) {
+    const archived = stored.entries[sid]?.archived === true;
+    if (pinned || archived || alias || note || groupId !== null) {
       nextEntries[sid] = {
         pinned,
+        ...(archived ? { archived: true } : {}),
         ...(alias ? { alias } : {}),
         note,
         groupId,
       };
+    }
+  }
+  for (const [sid, existing] of Object.entries(stored.entries)) {
+    if (!(sid in nextEntries) && existing.archived) {
+      nextEntries[sid] = { pinned: false, archived: true, note: "", groupId: null };
     }
   }
 

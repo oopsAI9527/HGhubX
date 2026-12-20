@@ -82,9 +82,10 @@ static IMG_FETCH_GATE: LifoGate = LifoGate::new(IMG_FETCH_CONCURRENCY);
 
 /// 取封面：命中缓存直接返回；同地址的进行中请求共享下载和解密结果。
 pub async fn load_image(url: &str, source_id: Option<String>) -> ImageResult {
-    let req_scope = crate::net::request_scope();
+    let scope = (crate::network_policy::strict_security(), crate::net::transport_scope());
     let generation = IMG_GENERATION.load(Ordering::Acquire);
-    let cache_key = format!("{}:{}:{generation}:{}:{url}", u8::from(req_scope.strict), req_scope.generation, source_id.as_deref().unwrap_or(""));
+    let eff_sid = source_id.as_deref().filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(crate::source::active_source_id);
+    let cache_key = format!("{}:{}:{generation}:{eff_sid}:{url}", u8::from(scope.0), scope.1);
     if let Some(hit) = super::lock(&IMG_CACHE).get(&cache_key) {
         let kind = image_kind(&hit).unwrap_or("image/jpeg");
         return Ok((kind.to_string(), hit));
@@ -101,7 +102,7 @@ pub async fn load_image(url: &str, source_id: Option<String>) -> ImageResult {
             request
         }
     };
-    let result = loading.get_or_init(|| download_image(url, source_id.as_deref(), &cache_key, req_scope, generation)).await.clone();
+    let result = loading.get_or_init(|| download_image(url, source_id.as_deref(), &cache_key, scope, generation)).await.clone();
     if result.is_err() {
         let mut requests = super::lock(&IMG_LOADING);
         if requests.get(&flight_key).and_then(Weak::upgrade).is_some_and(|r| Arc::ptr_eq(&r, &loading)) {
@@ -111,7 +112,7 @@ pub async fn load_image(url: &str, source_id: Option<String>) -> ImageResult {
     result
 }
 
-async fn download_image(url: &str, source_id: Option<&str>, cache_key: &str, req_scope: crate::net::RequestScope, generation: u64) -> ImageResult {
+async fn download_image(url: &str, source_id: Option<&str>, cache_key: &str, scope: (bool, u64), generation: u64) -> ImageResult {
     // 缓存检查与领取任务之间，另一请求可能已完成。
     if let Some(hit) = super::lock(&IMG_CACHE).get(cache_key) {
         let kind = image_kind(&hit).unwrap_or("image/jpeg");
@@ -122,7 +123,7 @@ async fn download_image(url: &str, source_id: Option<&str>, cache_key: &str, req
     let arc = Arc::new(plain);
     let mut cache = super::lock(&IMG_CACHE);
     // 清缓存或切换配置代次后，旧下载可完成当前显示，但不再把结果写回新一代缓存。
-    if IMG_GENERATION.load(Ordering::Acquire) == generation && crate::net::request_scope() == req_scope {
+    if IMG_GENERATION.load(Ordering::Acquire) == generation && (crate::network_policy::strict_security(), crate::net::transport_scope()) == scope {
         cache.insert(cache_key.to_string(), arc.clone(), arc.len());
     }
     Ok((kind, arc))

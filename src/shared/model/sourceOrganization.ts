@@ -7,7 +7,7 @@ export const SOURCE_NOTE_LIMIT = 240;
 export const SOURCE_GROUP_NAME_LIMIT = 32;
 
 export type SourceGroup = { id: string; name: string };
-export type SourceOrganizationEntry = { pinned: boolean; alias: string; note: string; groupId: string | null };
+export type SourceOrganizationEntry = { pinned: boolean; archived: boolean; alias: string; note: string; groupId: string | null };
 export type SourceCheckStatus = "passed" | "unreachable" | "failed";
 export type SourceOrganization = {
   groups: readonly SourceGroup[];
@@ -16,7 +16,7 @@ export type SourceOrganization = {
 export type SourceOrganizationUpdate = (current: SourceOrganization) => SourceOrganization;
 
 export const EMPTY_ORGANIZATION: SourceOrganization = { groups: [], entries: new Map() };
-const EMPTY_ENTRY: SourceOrganizationEntry = { pinned: false, alias: "", note: "", groupId: null };
+const EMPTY_ENTRY: SourceOrganizationEntry = { pinned: false, archived: false, alias: "", note: "", groupId: null };
 export const organizationEntry = (state: SourceOrganization, sourceId: string) => state.entries.get(sourceId) ?? EMPTY_ENTRY;
 export const normalizeSourceAlias = (raw: string) => raw.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, SOURCE_ALIAS_LIMIT);
 export const sourceDisplayName = (source: { id: string; name: string }, state: SourceOrganization) =>
@@ -46,12 +46,14 @@ export function readSourceOrganization(): SourceOrganization {
   for (const [id, entry] of Object.entries(value.entries)) {
     const validAlias = entry !== null && isRecord(entry)
       && (entry.alias === undefined || (typeof entry.alias === "string" && entry.alias.length <= SOURCE_ALIAS_LIMIT));
-    if (!id || !isRecord(entry) || !validAlias || typeof entry.pinned !== "boolean" || typeof entry.note !== "string"
+    const validArchived = entry !== null && isRecord(entry)
+      && (entry.archived === undefined || typeof entry.archived === "boolean");
+    if (!id || !isRecord(entry) || !validAlias || !validArchived || typeof entry.pinned !== "boolean" || typeof entry.note !== "string"
       || entry.note.length > SOURCE_NOTE_LIMIT || !(entry.groupId === null || (typeof entry.groupId === "string" && ids.has(entry.groupId)))) {
       throw new Error("invalid source organization entry");
     }
     const alias = typeof entry.alias === "string" ? normalizeSourceAlias(entry.alias) : "";
-    entries.set(id, { pinned: entry.pinned, alias, note: entry.note, groupId: entry.groupId });
+    entries.set(id, { pinned: entry.pinned, archived: entry.archived === true, alias, note: entry.note, groupId: entry.groupId });
   }
   return { groups, entries };
 }
@@ -64,6 +66,7 @@ export function updateSourceOrganization(update: SourceOrganizationUpdate): Sour
       id,
       {
         pinned: entry.pinned,
+        ...(entry.archived ? { archived: true } : {}),
         ...(entry.alias ? { alias: entry.alias } : {}),
         note: entry.note,
         groupId: entry.groupId,
@@ -101,7 +104,7 @@ export function updateOrganizationEntry(state: SourceOrganization, id: string, u
   entry.alias = normalizeSourceAlias(entry.alias);
   entry.note = entry.note.trim().slice(0, SOURCE_NOTE_LIMIT);
   const entries = new Map(state.entries);
-  if (entry.pinned || entry.alias || entry.note || entry.groupId !== null) entries.set(id, entry);
+  if (entry.pinned || entry.archived || entry.alias || entry.note || entry.groupId !== null) entries.set(id, entry);
   else entries.delete(id);
   return { ...state, entries };
 }
@@ -125,7 +128,7 @@ export function deleteSourceGroup(state: SourceOrganization, id: string): Source
   const entries = new Map(state.entries);
   for (const [sourceId, entry] of entries) {
     if (entry.groupId !== id) continue;
-    if (entry.alias || entry.note || entry.pinned) entries.set(sourceId, { ...entry, groupId: null });
+    if (entry.alias || entry.note || entry.pinned || entry.archived) entries.set(sourceId, { ...entry, groupId: null });
     else entries.delete(sourceId);
   }
   return { groups: state.groups.filter(g => g.id !== id), entries };
@@ -161,10 +164,41 @@ export function filterOrganizedSources(
     } else if (filter === "check-passed") {
       if (checkResultFor?.(source)?.result !== "passed") return false;
     } else if (filter === "pinned" ? !entry.pinned
+      : filter === "archived" ? !entry.archived
       : filter === "ungrouped" ? entry.groupId !== null
         : filter !== "all" && entry.groupId !== filter) return false;
     return !kw || [source.name, entry.alias, source.id, entry.note, groups.get(entry.groupId ?? "") ?? "", ...source.origins]
       .some(value => value.toLowerCase().includes(kw));
   });
   return sortSourcesWithPinned(matches, state);
+}
+
+/** Returns non-archived quick-switch candidates ordered by pinned first, then MRU recent IDs. */
+export function quickSwitchCandidates<T extends { id: string; active?: boolean }>(
+  sources: readonly T[],
+  state: SourceOrganization,
+  recentIds: readonly string[],
+  max = 6,
+): T[] {
+  const byId = new Map(sources.map((src) => [src.id, src]));
+  const picked: T[] = [];
+  const seen = new Set<string>();
+  const add = (src: T | undefined) => {
+    if (!src || seen.has(src.id) || picked.length >= max) return;
+    if (organizationEntry(state, src.id).archived && !src.active) return;
+    seen.add(src.id);
+    picked.push(src);
+  };
+  for (const src of sources) {
+    if (organizationEntry(state, src.id).pinned) add(src);
+  }
+  for (const id of recentIds) {
+    add(byId.get(id));
+  }
+  const active = sources.find((src) => src.active);
+  if (active && !seen.has(active.id)) {
+    if (picked.length >= max) picked.pop();
+    picked.unshift(active);
+  }
+  return picked;
 }

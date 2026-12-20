@@ -193,6 +193,7 @@ pub(crate) fn request_scope() -> RequestScope {
         generation: MEDIA_CONFIG_GENERATION.load(Ordering::Acquire),
     }
 }
+pub(crate) fn transport_scope() -> u64 { LAST_TRANSPORT_FINGERPRINT.lock().ok().and_then(|g| *g).unwrap_or(0) }
 
 pub(super) fn media_config_fingerprint(
     origin: &str,

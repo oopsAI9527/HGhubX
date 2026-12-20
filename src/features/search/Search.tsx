@@ -4,8 +4,11 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, fmt, isMobile } from "../../shared/api/api";
 import { isSiteAccessError } from "../../shared/api/errorFormat";
 import type { HotSearchVideo, Post, RankItem, VideoCard } from "../../shared/api/types";
-import { useAccountScope, useNavigationActions, useNavigationStack, useSearchHistory, useSourceState } from "../../shared/model/store";
-import { useContentPreferences } from "../../shared/model/contentPreferences";
+import { useAccountScope, useNavigationActions, useNavigationStack, useSearchHistory, useSourceState, useToast } from "../../shared/model/store";
+import { blockReason as evaluateBlockReason, useContentPreferences } from "../../shared/model/contentPreferences";
+import { organizationEntry } from "../../shared/model/sourceOrganization";
+import { useSourceOrganization } from "../../shared/model/useSourceOrganization";
+import { readRecentSourceIds, RECENT_SOURCES_CHANGED_EVENT, STORAGE_KEYS } from "../../shared/storage/storage";
 import { useAutoLoadMore } from "../../shared/lib/useAutoLoadMore";
 import { MediaCard, Masonry, RankRow, VirtualMediaGrid, type RankRowItem } from "../../shared/ui/cards";
 import { FilteredContent } from "../../shared/ui/FilteredContent";
@@ -14,6 +17,13 @@ import { ErrorRecoveryActions } from "../../shared/ui/ErrorRecoveryActions";
 import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
 import { ScrollEdgeButtons } from "../../shared/ui/ScrollEdgeButtons";
 import { useSearchResults } from "./useSearchResults";
+import {
+  resolveCrossSearchTargets,
+  useCrossSourceSearch,
+  type CrossSearchPostItem,
+  type CrossSearchScope,
+  type CrossSearchVideoItem,
+} from "./useCrossSourceSearch";
 import { useRankings, type RankKind } from "./useRankings";
 import { SearchTags } from "./SearchTags";
 import { SearchAuthors } from "../authors/SearchAuthors";
@@ -32,18 +42,68 @@ function renderSearchLoadedSummary(keyword: string, count: number, total: number
 }
 
 const getSearchPostKey = (post: Post) => post.id;
+const getCrossVideoKey = (item: CrossSearchVideoItem) => item.key;
+const getCrossPostKey = (item: CrossSearchPostItem) => item.key;
 const BROWSER_SEARCH_STAY_MS = 450;
 
 export default function Search({ active, wide }: { active: boolean; wide: boolean }) {
-  const { push } = useNavigationActions();
+  const { push, activateSourceAndPush } = useNavigationActions();
+  const toast = useToast();
   const handleOpenPost = useCallback((id: number) => push({ kind: "post", id }), [push]);
   const renderSearchPostCard = useCallback((post: Post) => (
     <MediaCard itemId={post.id} title={post.title} cover={post.cover} coverFallbacks={post.cover_fallbacks} coverRole="post" subtitle={tr("common.views", fmt(post.hot))} onOpenId={handleOpenPost} />
   ), [handleOpenPost]);
   const { searchHist, addSearch, removeSearch, clearSearchHist } = useSearchHistory();
-  const { lineEpoch, capabilities, activeSource, sourceStateStatus } = useSourceState();
+  const { lineEpoch, capabilities, activeSource, sourceState, sourceStateStatus } = useSourceState();
   const { accountScope, accountGeneration } = useAccountScope();
   const { preferences } = useContentPreferences();
+  const organization = useSourceOrganization();
+  const [recentIds, setRecentIds] = useState<string[]>(() => readRecentSourceIds());
+  const [searchScope, setSearchScope] = useState<CrossSearchScope>("current");
+  const [resultSourceFilter, setResultSourceFilter] = useState<string>("all");
+  const crossSearch = useCrossSourceSearch();
+  const switchingSearchRef = useRef(false);
+  useEffect(() => {
+    const refresh = () => setRecentIds(readRecentSourceIds());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEYS.recentSources || event.key === null) refresh();
+    };
+    window.addEventListener(RECENT_SOURCES_CHANGED_EVENT, refresh);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(RECENT_SOURCES_CHANGED_EVENT, refresh);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  const installedSources = useMemo(
+    () => (sourceState && sourceState !== "unsupported" ? sourceState.sources : []),
+    [sourceState],
+  );
+  const searchableNonArchived = useMemo(
+    () => installedSources.filter((src) => src.capabilities.search && (src.id === activeSource?.id || !organizationEntry(organization, src.id).archived)),
+    [installedSources, organization, activeSource?.id],
+  );
+  const scopeOptions = useMemo(() => {
+    if (searchableNonArchived.length < 2) return [];
+    const options: { value: CrossSearchScope; label: string }[] = [
+      { value: "current", label: tr("search.scopeCurrentSource") },
+      { value: "frequent", label: tr("search.scopeFrequentSources") },
+    ];
+    const pinnedCount = searchableNonArchived.filter((src) => organizationEntry(organization, src.id).pinned).length;
+    if (pinnedCount >= 2) {
+      options.push({ value: "pinned", label: tr("search.scopePinnedSources") });
+    }
+    for (const group of organization.groups) {
+      const groupCount = searchableNonArchived.filter((src) => organizationEntry(organization, src.id).groupId === group.id).length;
+      if (groupCount >= 2) {
+        options.push({ value: group.id, label: group.name });
+      }
+    }
+    return options;
+  }, [searchableNonArchived, organization]);
+  const effectiveSearchScope: CrossSearchScope =
+    scopeOptions.some((opt) => opt.value === searchScope) ? searchScope : "current";
+  const isCrossMode = effectiveSearchScope !== "current";
   const filtering = !preferences.paused && (preferences.blockedTags.length > 0 || preferences.hideUntagged);
   const [q, setQ] = useState("");
   const [submitted, setSubmitted] = useState("");
@@ -161,7 +221,27 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
   const changeTab = (next: "video" | "post") => {
     if (next === tab) return;
     setTab(next);
-    if (submitted) results.search(submitted, next, true);
+    setResultSourceFilter("all");
+    if (!submitted) return;
+    if (isCrossMode) {
+      const targets = resolveCrossSearchTargets(effectiveSearchScope, installedSources, activeSource?.id, organization, recentIds, next);
+      crossSearch.search(submitted, next, targets);
+    } else {
+      results.search(submitted, next, true);
+    }
+  };
+
+  const selectSearchScope = (nextScope: CrossSearchScope) => {
+    setSearchScope(nextScope);
+    setResultSourceFilter("all");
+    if (!submitted) return;
+    if (nextScope === "current") {
+      crossSearch.clear();
+      results.search(submitted, tab, true);
+    } else {
+      const targets = resolveCrossSearchTargets(nextScope, installedSources, activeSource?.id, organization, recentIds, tab);
+      crossSearch.search(submitted, tab, targets);
+    }
   };
 
   const submit = (keyword: string) => {
@@ -170,14 +250,23 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
     cancelDiscoveryTimer();
     setQ(k);
     setSubmitted(k);
+    setResultSourceFilter("all");
     addSearch(k);
-    results.search(k, tab);
+    if (isCrossMode) {
+      const targets = resolveCrossSearchTargets(effectiveSearchScope, installedSources, activeSource?.id, organization, recentIds, tab);
+      crossSearch.search(k, tab, targets);
+    } else {
+      crossSearch.clear();
+      results.search(k, tab);
+    }
   };
 
   const resetSearch = (focus = true) => {
     results.clear();
+    crossSearch.clear();
     setQ("");
     setSubmitted("");
+    setResultSourceFilter("all");
     setTab("video");
     if (focus) inputRef.current?.focus();
     else inputRef.current?.blur();
@@ -255,8 +344,87 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
     </ol>
   ) : null;
 
+  const crossVisibleVideos = useMemo(() => {
+    if (!isCrossMode) return [];
+    return crossSearch.state.videos.filter((item) =>
+      (resultSourceFilter === "all" || item.sourceId === resultSourceFilter)
+      && !evaluateBlockReason(item.video.tags, preferences),
+    );
+  }, [isCrossMode, crossSearch.state.videos, resultSourceFilter, preferences]);
+  const crossVisiblePosts = useMemo(() => {
+    if (!isCrossMode) return [];
+    return crossSearch.state.posts.filter((item) =>
+      (resultSourceFilter === "all" || item.sourceId === resultSourceFilter)
+      && !evaluateBlockReason(item.post.tags, preferences),
+    );
+  }, [isCrossMode, crossSearch.state.posts, resultSourceFilter, preferences]);
+  const crossCount = tab === "post" ? crossVisiblePosts.length : crossVisibleVideos.length;
+  const crossStateRef = useRef({ crossVisibleVideos, crossVisiblePosts, activeSourceId: activeSource?.id, submitted });
+  crossStateRef.current = { crossVisibleVideos, crossVisiblePosts, activeSourceId: activeSource?.id, submitted };
+  const handleOpenCrossVideoKey = useCallback((key: string) => {
+    const cur = crossStateRef.current;
+    const item = cur.crossVisibleVideos.find((row) => row.key === key);
+    if (!item) return;
+    const sameSourceIds = cur.crossVisibleVideos.filter((row) => row.sourceId === item.sourceId).map((row) => row.video.id);
+    const index = Math.max(0, sameSourceIds.indexOf(item.video.id));
+    const page = { kind: "feed" as const, videoIds: sameSourceIds, index, title: tr("common.searchWithValue", cur.submitted) };
+    if (item.sourceId === cur.activeSourceId) {
+      push(page);
+      return;
+    }
+    if (switchingSearchRef.current) return;
+    switchingSearchRef.current = true;
+    void activateSourceAndPush(item.sourceId, page)
+      .then(() => toast(tr("account.switchedSourceForPlayback", item.sourceName), "info"))
+      .catch((error) => toast(error instanceof Error ? error.message : tr("account.failedToSwitchSourceForFavorite"), "info"))
+      .finally(() => { switchingSearchRef.current = false; });
+  }, [push, activateSourceAndPush, toast]);
+  const handleOpenCrossPostKey = useCallback((key: string) => {
+    const cur = crossStateRef.current;
+    const item = cur.crossVisiblePosts.find((row) => row.key === key);
+    if (!item) return;
+    const page = { kind: "post" as const, id: item.post.id };
+    if (item.sourceId === cur.activeSourceId) {
+      push(page);
+      return;
+    }
+    if (switchingSearchRef.current) return;
+    switchingSearchRef.current = true;
+    void activateSourceAndPush(item.sourceId, page)
+      .then(() => toast(tr("account.switchedSourceForPlayback", item.sourceName), "info"))
+      .catch((error) => toast(error instanceof Error ? error.message : tr("account.failedToSwitchSourceForFavorite"), "info"))
+      .finally(() => { switchingSearchRef.current = false; });
+  }, [push, activateSourceAndPush, toast]);
+  const renderCrossVideoCard = useCallback((item: CrossSearchVideoItem) => (
+    <MediaCard
+      itemKey={item.key}
+      coverSourceId={item.sourceId}
+      sourceTag={resultSourceFilter === "all" ? item.sourceName : undefined}
+      title={item.video.title}
+      cover={item.video.cover}
+      coverFallbacks={item.video.cover_fallbacks}
+      score={item.video.score}
+      badge={item.video.is_finished ? tr("account.allEps", item.video.episode_count) : tr("account.updatedToEp", item.video.episode_count)}
+      subtitle={item.video.tags?.slice(0, 2).join(" · ")}
+      onOpenKey={handleOpenCrossVideoKey}
+    />
+  ), [resultSourceFilter, handleOpenCrossVideoKey]);
+  const renderCrossPostCard = useCallback((item: CrossSearchPostItem) => (
+    <MediaCard
+      itemKey={item.key}
+      coverSourceId={item.sourceId}
+      sourceTag={resultSourceFilter === "all" ? item.sourceName : undefined}
+      title={item.post.title}
+      cover={item.post.cover}
+      coverFallbacks={item.post.cover_fallbacks}
+      coverRole="post"
+      subtitle={tr("common.views", fmt(item.post.hot))}
+      onOpenKey={handleOpenCrossPostKey}
+    />
+  ), [resultSourceFilter, handleOpenCrossPostKey]);
+
   const canAutoLoad = Boolean(
-    active && submitted && result && result.keyword === submitted && result.kind === tab
+    !isCrossMode && active && submitted && result && result.keyword === submitted && result.kind === tab
     && result.page < result.pages && !loading && !err && !results.autoLoadPaused,
   );
   useAutoLoadMore({
@@ -284,7 +452,7 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
               onChange={(e) => {
                 const next = e.target.value;
                 setQ(next);
-                if (!next && submitted) { setSubmitted(""); results.clear(); }
+                if (!next && submitted) { setSubmitted(""); setResultSourceFilter("all"); results.clear(); crossSearch.clear(); }
               }}
               placeholder={capabilities.posts ? tr("search.searchVideosPostsTags") : tr("search.searchVideosTags")}
               className={`flex-1 min-w-0 bg-transparent ${isMobile ? "text-[16px]" : "text-[16px] sm:text-[14px]"} text-on placeholder-dim outline-none`} />
@@ -297,6 +465,21 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
             </Button>
           )}
         </div>
+        {scopeOptions.length > 1 && (
+          <div role="group" aria-label={tr("search.searchScope")} className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {scopeOptions.map((opt) => (
+              <Button
+                key={opt.value}
+                type="button"
+                aria-pressed={effectiveSearchScope === opt.value}
+                onClick={() => selectSearchScope(opt.value)}
+                className="ios-filter-pill !min-h-8 !px-3 !py-1 !text-[12px] shrink-0 whitespace-nowrap"
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div ref={scrollRef} {...tabSwipe} style={{ touchAction: "pan-y" }} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)} className={`flex-1 scroll-y pt-2 ${isMobile ? "pb-24" : "pb-8"}`}>
@@ -365,55 +548,122 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
                 ))}
               </SegmentedControl>
             )}
-            <div role="status" className="text-[12px] text-mut mb-2.5" aria-live="polite">
-              {loading && <span className="block">{request?.page === 1 ? tr("search.searchingWithValue", submitted) : tr("search.loadingMore")}</span>}
-              {result && renderSearchLoadedSummary(result.keyword, count, result.total, result.kind === "post" ? tr("common.posts") : tr("common.video"))}
-            </div>
-            {err && (
-              <div role="alert" className="mb-3 space-y-2 text-[13px] text-danger">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span>{tr("search.failedSummary", submitted, request?.page && request.page > 1 ? tr("account.failedToLoadMore") : tr("search.searchFailed"), err)}</span>
-                  <Button onClick={results.retry} disabled={loading} className="px-3 text-primary">{tr("common.retry")}</Button>
+            {isCrossMode ? (
+              <>
+                <div role="status" className="text-[12px] text-mut mb-2.5" aria-live="polite">
+                  {crossSearch.state.loading
+                    ? tr("search.crossSourceSearching", crossSearch.state.statuses.filter((s) => s.status !== "loading").length, crossSearch.state.statuses.length)
+                    : tr("search.crossSourceSummary", crossCount, crossSearch.state.statuses.length)}
                 </div>
-                <ErrorRecoveryActions variant="surface" siteAccessOnly={count > 0} compact disabled={loading}
-                  error={err} onRetry={results.retry} recoveryKey={JSON.stringify([submitted, tab, request?.page])}
-                  className="justify-start" />
-              </div>
-            )}
-            <section aria-label={tr("search.searchResults")} aria-busy={loading}>
-              {result && count > 0 ? <>
-                {result.kind === "video" ? (
-                  <Masonry videos={items} scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map((x) => x.id), index: visible.findIndex((x) => x.id === v.id), title: tr("common.searchWithValue", result.keyword) })} />
-                ) : (
-                  <FilteredContent items={posts} scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])}>{visible => (
-                    <VirtualMediaGrid
-                      items={visible}
-                      wide={wide}
-                      scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])}
-                      getKey={getSearchPostKey}
-                      renderItem={renderSearchPostCard}
-                    />
-                  )}</FilteredContent>
+                {crossSearch.state.statuses.length > 0 && (
+                  <div role="group" aria-label={tr("account.filterBySource")} className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <Button
+                      type="button"
+                      aria-pressed={resultSourceFilter === "all"}
+                      onClick={() => setResultSourceFilter("all")}
+                      className="ios-filter-pill !min-h-8 !px-3 !py-1 !text-[12px] shrink-0 whitespace-nowrap"
+                    >
+                      {tr("account.allSourcesWithCount", tab === "post" ? crossSearch.state.posts.length : crossSearch.state.videos.length)}
+                    </Button>
+                    {crossSearch.state.statuses.map((st) => (
+                      <Button
+                        key={st.sourceId}
+                        type="button"
+                        aria-pressed={resultSourceFilter === st.sourceId}
+                        onClick={() => {
+                          if (st.status === "error") crossSearch.retrySource(st.sourceId);
+                          else setResultSourceFilter((prev) => (prev === st.sourceId ? "all" : st.sourceId));
+                        }}
+                        className="ios-filter-pill !min-h-8 !px-3 !py-1 !text-[12px] shrink-0 whitespace-nowrap"
+                      >
+                        {st.status === "loading"
+                          ? `${st.sourceName} · …`
+                          : st.status === "error"
+                            ? `${st.sourceName} · ${tr("common.retry")}`
+                            : `${st.sourceName} (${st.count})`}
+                      </Button>
+                    ))}
+                  </div>
                 )}
-                <div ref={sentinelRef} className="h-6" aria-hidden="true" />
-                <div className="flex justify-center py-4">
-                  {loading ? <Loader label={tr("search.updatingSearchResults")} className="w-6 h-6" />
-                    : !err && result.keyword === submitted && (result.page < result.pages ? (
-                      results.autoLoadPaused && <Button variant="secondary" onClick={() => results.loadMore(true)} className="text-[13px]">{tr("common.loadMore")}</Button>
-                    ) : <span className="text-[12px] text-dim">{tr("category.youveReachedTheEnd")}</span>)}
+                <section aria-label={tr("search.searchResults")} aria-busy={crossSearch.state.loading}>
+                  {crossCount > 0 ? (
+                    tab === "post" ? (
+                      <VirtualMediaGrid
+                        items={crossVisiblePosts}
+                        wide={wide}
+                        scopeKey={JSON.stringify(["cross-post", submitted, effectiveSearchScope, resultSourceFilter])}
+                        getKey={getCrossPostKey}
+                        renderItem={renderCrossPostCard}
+                      />
+                    ) : (
+                      <VirtualMediaGrid
+                        items={crossVisibleVideos}
+                        wide={wide}
+                        scopeKey={JSON.stringify(["cross-video", submitted, effectiveSearchScope, resultSourceFilter])}
+                        getKey={getCrossVideoKey}
+                        renderItem={renderCrossVideoCard}
+                      />
+                    )
+                  ) : crossSearch.state.loading ? (
+                    <PosterGridSkeleton count={wide ? 10 : 6} wide={wide} />
+                  ) : (
+                    <Empty icon={<ISearch size={26} />} title={tr("search.noMatchingContentFound")} sub={tr("search.tryAnotherKeyword")} />
+                  )}
+                </section>
+              </>
+            ) : (
+              <>
+                <div role="status" className="text-[12px] text-mut mb-2.5" aria-live="polite">
+                  {loading && <span className="block">{request?.page === 1 ? tr("search.searchingWithValue", submitted) : tr("search.loadingMore")}</span>}
+                  {result && renderSearchLoadedSummary(result.keyword, count, result.total, result.kind === "post" ? tr("common.posts") : tr("common.video"))}
                 </div>
-              </> : loading ? (
-                <PosterGridSkeleton count={wide ? 10 : 6} wide={wide} />
-              ) : !err && (
-                <Empty icon={<ISearch size={26} />} title={tr("search.noMatchingContentFound")} sub={tr("search.tryAnotherKeyword")}
-                  action={capabilities.catalog.rankings ? tr("search.viewRankings") : undefined}
-                  onAction={capabilities.catalog.rankings ? () => push({ kind: "ranks" }) : undefined} />
-              )}
-            </section>
+                {err && (
+                  <div role="alert" className="mb-3 space-y-2 text-[13px] text-danger">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{tr("search.failedSummary", submitted, request?.page && request.page > 1 ? tr("account.failedToLoadMore") : tr("search.searchFailed"), err)}</span>
+                      <Button onClick={results.retry} disabled={loading} className="px-3 text-primary">{tr("common.retry")}</Button>
+                    </div>
+                    <ErrorRecoveryActions variant="surface" siteAccessOnly={count > 0} compact disabled={loading}
+                      error={err} onRetry={results.retry} recoveryKey={JSON.stringify([submitted, tab, request?.page])}
+                      className="justify-start" />
+                  </div>
+                )}
+                <section aria-label={tr("search.searchResults")} aria-busy={loading}>
+                  {result && count > 0 ? <>
+                    {result.kind === "video" ? (
+                      <Masonry videos={items} scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map((x) => x.id), index: visible.findIndex((x) => x.id === v.id), title: tr("common.searchWithValue", result.keyword) })} />
+                    ) : (
+                      <FilteredContent items={posts} scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])}>{visible => (
+                        <VirtualMediaGrid
+                          items={visible}
+                          wide={wide}
+                          scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])}
+                          getKey={getSearchPostKey}
+                          renderItem={renderSearchPostCard}
+                        />
+                      )}</FilteredContent>
+                    )}
+                    <div ref={sentinelRef} className="h-6" aria-hidden="true" />
+                    <div className="flex justify-center py-4">
+                      {loading ? <Loader label={tr("search.updatingSearchResults")} className="w-6 h-6" />
+                        : !err && result.keyword === submitted && (result.page < result.pages ? (
+                          results.autoLoadPaused && <Button variant="secondary" onClick={() => results.loadMore(true)} className="text-[13px]">{tr("common.loadMore")}</Button>
+                        ) : <span className="text-[12px] text-dim">{tr("category.youveReachedTheEnd")}</span>)}
+                    </div>
+                  </> : loading ? (
+                    <PosterGridSkeleton count={wide ? 10 : 6} wide={wide} />
+                  ) : !err && (
+                    <Empty icon={<ISearch size={26} />} title={tr("search.noMatchingContentFound")} sub={tr("search.tryAnotherKeyword")}
+                      action={capabilities.catalog.rankings ? tr("search.viewRankings") : undefined}
+                      onAction={capabilities.catalog.rankings ? () => push({ kind: "ranks" }) : undefined} />
+                  )}
+                </section>
+              </>
+            )}
           </>
         )}
       </div>
-      <ScrollEdgeButtons target={scrollRef} inset="tab" active={active && querying && count > 0} />
+      <ScrollEdgeButtons target={scrollRef} inset="tab" active={active && querying && (isCrossMode ? crossCount : count) > 0} />
     </div>
   );
 }

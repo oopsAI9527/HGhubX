@@ -33,7 +33,7 @@ import {
   syncNativeSystemBarTheme,
 } from "../lib/systemTheme";
 import type { User } from "../api/types";
-import { clearHomePagesForSource, readAutoPip, readBackgroundPlay, readStorage, STORAGE_KEYS, writeAutoPip, writeBackgroundPlay } from "../storage/storage";
+import { clearHomePagesForSource, pruneRecentSourceIds, readAutoPip, readBackgroundPlay, readStorage, recordRecentSourceId, STORAGE_KEYS, writeAutoPip, writeBackgroundPlay } from "../storage/storage";
 import {
   getHistorySnapshot,
   pickGuestData,
@@ -922,6 +922,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       loadedSourceRevsRef.current = nextRevs;
       loadedSourceIdRef.current = nextSourceId;
       loadedSourceRevRef.current = nextSourceRev;
+      pruneRecentSourceIds(new Set(snap.sources.map((s) => s.id)));
+      if (nextSourceId) recordRecentSourceId(nextSourceId);
       const sameSourceUpdated =
         prevSourceId !== undefined &&
         prevSourceId !== null &&
@@ -1419,6 +1421,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await accountRef.current.logout();
+    window.dispatchEvent(new Event("hg:home-cache-clear"));
     toast(tr("shared.signedOut"), "info");
   }, [toast]);
 

@@ -69,7 +69,7 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
 pub use client::{refresh_client, refresh_client_if_transport_changed, UA};
 pub(crate) use client::{
     build_client, client_for_dns, get_with_dns, mark_public_dns, prefers_public_dns, proxy_active,
-    request_scope, ProxyRoute, RequestScope,
+    request_scope, transport_scope, ProxyRoute, RequestScope,
 };
 pub use crate::net_diag::{diagnose, proxy_state, test_proxy};
 pub use edge::{fetch_bytes, fetch_bytes_with_url, fetch_image_bytes};

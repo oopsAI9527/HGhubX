@@ -22,3 +22,36 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+
+.win-quick-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  padding: 0 2px;
+}
+
+.win-quick-source-btn {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--p-mut);
+  background: transparent;
+}
+
+.win-quick-source-btn:hover:not(:disabled) {
+  background: var(--p-hover);
+  color: var(--p-on);
+}
+
+.win-quick-source-btn.is-active {
+  background: color-mix(in srgb, var(--p-primary) 13%, transparent);
+  color: var(--p-on);
+  font-weight: 600;
+}

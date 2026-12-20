@@ -37,7 +37,7 @@
   [`src-tauri/src/net/client.rs`](../../src-tauri/src/net/client.rs) 的
   `build_client()`、`ProxyRoute`、`client_for_dns()`、`prefers_public_dns()`、
   `mark_public_dns()`、`refresh_client()`、`refresh_client_if_transport_changed()`、`heal_proxy_transport()`、
-  `RequestScope`、`request_scope()`、`refresh_media_scope()`、`get_with_dns()`
+  `RequestScope`、`request_scope()`、`transport_scope()`、`refresh_media_scope()`、`get_with_dns()`
   （共享状态与代次定义于 [`src-tauri/src/net/mod.rs`](../../src-tauri/src/net/mod.rs)）；
   `reqwest`（0.13）精简启用 `rustls-no-provider`、`system-proxy`、`socks`、`gzip`、`json`、`http2`（不含 `brotli`/`charset`/`query`），并通过 `net_pool::rustls_client_config()` 预配置复用已有 `ring` 与 `webpki-roots`（不引入 `aws-lc-rs`，不依赖 Android JNI 或 HarmonyOS 系统证书路径）。
 - 代理配置：[`src-tauri/src/proxy.rs`](../../src-tauri/src/proxy.rs) 的 `Mode`、`Config`、
@@ -53,7 +53,7 @@
   `strict_security()`、`parse_target()`、`parse_target_with_mode()`、`allowed_ip()`、
   `resolve_target()`、`redirect_target()`。
 - 媒体入口与整形：[`src-tauri/src/media/mod.rs`](../../src-tauri/src/media/mod.rs) 的
-  `LOCAL_ORIGIN`、`handle()`（返回 `Response<Cow<'static, [u8]>>`，`MediaBody::Static` 走零拷贝 `Cow::Borrowed`，`> 256 KiB` 共享缓存切片复制经 `into_cow_async()` 移交 `spawn_blocking`）、`handle_body()`、`clear_caches()`；
+  `LOCAL_ORIGIN`、`handle()`（返回 `Response<Cow<'static, [u8]>>`，`MediaBody::Static` 走零拷贝 `Cow::Borrowed`，`> 256 KiB` 共享缓存切片复制经 `into_cow_async()` 移交 `spawn_blocking`）、`handle_body()`、`clear_caches()`、`clear_stream_caches()`（切源仅清流式播放列表/密钥/分片/预读与临时流头，保留已按 `source_id` 与传输指纹 `transport_scope()` 隔离的 `IMG_CACHE` 封面缓存；清缓存、更新与回滚仍调用 `clear_caches()` 全清）；
   [`hls.rs`](../../src-tauri/src/media/hls.rs) 的 `load_playlist()`、`rewrite_playlist()`（共享委托 `media_range.rs` 的统一 `PL_CACHE` 与单遍改写）；VOD 插播广告过滤由 `hls_ad_filter` 设置驱动、**默认关闭**（关闭时仅一次原子读即跳过、零分配零影响），由 `api::platform::hls_ad_filter_set` 同步媒体层状态并在值实际变化时递增 `PL_CACHE` 代次使切换前缓存失效；开启后由 `media_range.rs` 的 `filter_hls_ad_segments()` 仅对含 `ENDLIST` 的非 master VOD 清单执行 Parse-Detect-Emit 状态重建，融合多信号（`/adjump/` 路径、同集重复 URI、异源 Host/目录短块、AES 正片内明文短块、长片孤立 `DISCONTINUITY` 短块）与 40% 总量熔断及无 `@` 相对 `BYTERANGE` 守卫；针对 RFC 8216 §5.2 隐式 IV 的 `AES-128`/`SAMPLE-AES` 保留片，仅剔除前贴时递增 `#EXT-X-MEDIA-SEQUENCE`，剔除中插时为位移分片补齐显式 `,IV=0x{:032x}`（并兼容 `scoped_keys` 注入）；条件不满足时清单原样返回；
   [`image.rs`](../../src-tauri/src/media/image.rs) 的 `load_image(url, source_id)`（将可选 `source_id` 纳入 `IMG_CACHE` 缓存键以隔离跨源封面解码与请求头策略，`IMG_FETCH_GATE` 提供 16 路并发与上限 64 项的有界 LIFO 最新优先等待队列及 7 秒排队超时，避免已滚出视口的旧封面饥饿当前可见封面，`<= 64 KiB` 封面就地同步解码，大体积解码/扫描/剥离移交 `spawn_blocking`）；
   [`segment.rs`](../../src-tauri/src/media/segment.rs) 的 `load_segment()`、`load_segment_raw()`、`is_cached_segment()`（走 `LruCache::contains()` 零克隆存在性检查）；

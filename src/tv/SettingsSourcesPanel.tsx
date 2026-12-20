@@ -250,6 +250,19 @@ export default function SettingsSourcesPanel({
       showError(tr("source.couldNotSaveVideoSourcePreferences"));
     }
   };
+  const toggleArchive = (src: InstalledSourceSummary) => {
+    if (busy) return;
+    const wasArchived = organizationEntry(organization, src.id).archived;
+    try {
+      const next = updateSourceOrganization((prev) =>
+        updateOrganizationEntry(prev, src.id, { archived: !wasArchived }),
+      );
+      setOrganization(next);
+      showInfo(wasArchived ? tr("source.unarchivedSource") : tr("source.archivedSource"));
+    } catch {
+      showError(tr("source.couldNotSaveVideoSourcePreferences"));
+    }
+  };
 
   useRemoteScope({
     id: "settings-source-alias",
@@ -444,6 +457,7 @@ export default function SettingsSourcesPanel({
                 )}
                 <span className="tv-source-ver">v{src.version}</span>
                 {pinned && <span className="tv-badge tv-badge-pin">{tr("source.pinned")}</span>}
+                {organizationEntry(organization, src.id).archived && <span className="tv-badge">{tr("source.archived")}</span>}
                 {isDemo && <span className="tv-badge">{tr("common.demo")}</span>}
                 {src.active && <span className="tv-badge">{tr("common.active")}</span>}
                 {!isDemo && cookieCount > 0 && (
@@ -483,6 +497,14 @@ export default function SettingsSourcesPanel({
                   onClick={() => togglePin(src)}
                 >
                   {pinned ? tr("source.unpin") : tr("source.pin")}
+                </button>
+                <button
+                  data-tv-focus={`src-archive-${src.id}`}
+                  aria-pressed={organizationEntry(organization, src.id).archived}
+                  disabled={busy}
+                  onClick={() => toggleArchive(src)}
+                >
+                  {organizationEntry(organization, src.id).archived ? tr("source.unarchive") : tr("source.archive")}
                 </button>
                 <button
                   data-tv-focus={`src-alias-${src.id}`}

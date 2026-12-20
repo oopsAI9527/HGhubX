@@ -312,7 +312,7 @@ pub(crate) async fn import_source_raw(
     .await
     .map_err(|e| crate::i18n_err::fmt1("error.sourceStoreIoFailed", e))??;
     super::browser_fetch::clear_for_source(None, &summary.id);
-    sync_active_source_side_effects().await;
+    sync_active_source_side_effects(true).await;
     Ok(summary)
 }
 
@@ -493,7 +493,7 @@ async fn import_arc_packages(
         .map_err(|e| crate::i18n_err::fmt1("error.sourceStoreIoFailed", e))??;
         emit_transfer_progress(app, "import", "installing", 1, 1, Some(100));
         super::browser_fetch::clear_for_source(Some(app), &summary.id);
-        sync_active_source_side_effects().await;
+        sync_active_source_side_effects(true).await;
         return Ok(SourceResolveResult::Imported {
             summary: Box::new(summary),
         });
@@ -586,7 +586,7 @@ async fn import_arc_packages(
         for summary in &imported {
             super::browser_fetch::clear_for_source(Some(app), &summary.id);
         }
-        sync_active_source_side_effects().await;
+        sync_active_source_side_effects(true).await;
     }
     emit_transfer_progress(app, "import", "installing", total, total, Some(100));
     let active_source_id = store.snapshot().active_source_id;
@@ -736,7 +736,7 @@ async fn resolve_import_raw(
     .map_err(|e| crate::i18n_err::fmt1("error.sourceStoreIoFailed", e))??;
     emit_transfer_progress(app, "import", "installing", 1, 1, Some(100));
     super::browser_fetch::clear_for_source(Some(app), &summary.id);
-    sync_active_source_side_effects().await;
+    sync_active_source_side_effects(true).await;
     Ok(SourceResolveResult::Imported { summary: Box::new(summary) })
 }
 
@@ -1095,7 +1095,7 @@ pub async fn source_import_subscription(
         return Err(first_err);
     }
 
-    sync_active_source_side_effects().await;
+    sync_active_source_side_effects(true).await;
     let active_source_id = store.snapshot().active_source_id;
     Ok(SubscriptionImportOutcome {
         imported,
@@ -1104,9 +1104,13 @@ pub async fn source_import_subscription(
     })
 }
 
-async fn sync_active_source_side_effects() {
+async fn sync_active_source_side_effects(clear_images: bool) {
     super::runtime::cancel_active_source_calls();
-    crate::media::clear_caches();
+    if clear_images {
+        crate::media::clear_caches();
+    } else {
+        crate::media::clear_stream_caches();
+    }
     let origin = active_default_origin();
     let _ = tokio::task::spawn_blocking(move || {
         crate::net::sync_base_for_source(&origin, false);
@@ -1120,14 +1124,21 @@ pub async fn source_activate(
     id: Option<String>,
 ) -> Result<SourceStateSnapshot, String> {
     let started = Instant::now();
+    let prev_active = active_source_id();
     let store = store_arc();
     let snap = tokio::task::spawn_blocking(move || store.activate(id))
         .await
         .map_err(|e| crate::i18n_err::fmt1("error.sourceStoreIoFailed", e))??;
     let stored = Instant::now();
-    super::browser_fetch::clear_all(Some(&app));
-    let browser_clear_returned = Instant::now();
-    sync_active_source_side_effects().await;
+    let changed = snap.active_source_id.as_deref().unwrap_or("") != prev_active.as_str();
+    let browser_clear_returned = if changed {
+        super::browser_fetch::clear_all(Some(&app));
+        let ts = Instant::now();
+        sync_active_source_side_effects(false).await;
+        ts
+    } else {
+        stored
+    };
     if crate::playback_log::enabled() {
         crate::playback_log::record(
             "source.activate",
@@ -1149,7 +1160,7 @@ pub async fn source_rollback(id: String) -> Result<InstalledSourceSummary, Strin
         .await
         .map_err(|e| crate::i18n_err::fmt1("error.sourceStoreIoFailed", e))??;
     super::browser_fetch::clear_for_source(None, &res.id);
-    sync_active_source_side_effects().await;
+    sync_active_source_side_effects(true).await;
     Ok(res)
 }
 
@@ -1178,7 +1189,7 @@ pub async fn source_remove(app: tauri::AppHandle, id: String) -> Result<SourceSt
         let _ = super::clearance::clear_all_for_source(&removed_id);
         emit_source_cookies_updated(&app, Some(&removed_id), false, 0, 0);
     }
-    sync_active_source_side_effects().await;
+    sync_active_source_side_effects(true).await;
     Ok(snap)
 }
 
@@ -1220,7 +1231,7 @@ pub async fn source_remove_many(
     if !removed_ids.is_empty() {
         emit_source_cookies_updated(&app, None, false, 0, 0);
     }
-    sync_active_source_side_effects().await;
+    sync_active_source_side_effects(true).await;
     Ok(snap)
 }
 
@@ -2030,14 +2041,15 @@ fn is_origin_in_fixed(pkg: &super::manifest::SourcePackage, origin: &str) -> boo
     })
 }
 
-async fn invoke_source_read_detail(
+async fn invoke_source_read(
     session: &Arc<crate::session::SessionStore>,
     source_id: &str,
     method: &str,
-    id: i64,
+    input: Value,
+    require_search_cap: bool,
 ) -> Result<Value, String> {
     let sid = source_id.trim();
-    if sid.is_empty() || id <= 0 {
+    if sid.is_empty() {
         return Err(crate::i18n_err::key("error.sourceNotFound"));
     }
     let sid_owned = sid.to_string();
@@ -2045,6 +2057,9 @@ async fn invoke_source_read_detail(
         .await
         .map_err(|_| crate::i18n_err::key("error.sourceNotFound"))?
         .ok_or_else(|| crate::i18n_err::key("error.sourceNotFound"))?;
+    if require_search_cap && !pkg.manifest.capabilities.search {
+        return Err("SRC_UNSUPPORTED".to_string());
+    }
     if sid == active_source_id().as_str() {
         let origin = crate::net::base();
         let token = if !origin.is_empty() {
@@ -2054,7 +2069,7 @@ async fn invoke_source_read_detail(
         } else {
             None
         };
-        return invoke_active_with_interaction(method, json!({ "id": id }), token, None, false).await;
+        return invoke_active_with_interaction(method, input, token, None, false).await;
     }
     let stored_origin = pkg
         .manifest
@@ -2086,7 +2101,7 @@ async fn invoke_source_read_detail(
         store_arc(),
         pkg,
         method,
-        json!({ "id": id }),
+        input,
         auth_token,
         base_override,
         Some(12),
@@ -2100,7 +2115,10 @@ pub async fn source_video_detail(
     source_id: String,
     id: i64,
 ) -> Result<Value, String> {
-    invoke_source_read_detail(&session, &source_id, "detail", id).await
+    if id <= 0 {
+        return Err(crate::i18n_err::key("error.sourceNotFound"));
+    }
+    invoke_source_read(&session, &source_id, "detail", json!({ "id": id }), false).await
 }
 
 #[tauri::command]
@@ -2109,7 +2127,35 @@ pub async fn source_post_detail(
     source_id: String,
     id: i64,
 ) -> Result<Value, String> {
-    invoke_source_read_detail(&session, &source_id, "postDetail", id).await
+    if id <= 0 {
+        return Err(crate::i18n_err::key("error.sourceNotFound"));
+    }
+    invoke_source_read(&session, &source_id, "postDetail", json!({ "id": id }), false).await
+}
+
+#[tauri::command]
+pub async fn source_search(
+    session: tauri::State<'_, Arc<crate::session::SessionStore>>,
+    source_id: String,
+    q: String,
+    page: u32,
+    size: u32,
+    kind: Option<String>,
+) -> Result<Value, String> {
+    let trimmed = q.trim();
+    if trimmed.is_empty() {
+        return Ok(json!({ "items": [], "pagination": { "page": 1, "pages": 1, "total": 0 } }));
+    }
+    let page = page.max(1);
+    let size = size.clamp(1, 50);
+    invoke_source_read(
+        &session,
+        &source_id,
+        "search",
+        json!({ "q": trimmed, "page": page, "size": size, "kind": kind }),
+        true,
+    )
+    .await
 }
 
 pub(crate) async fn invoke_active(

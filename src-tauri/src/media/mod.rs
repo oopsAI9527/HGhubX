@@ -36,11 +36,11 @@ pub const LOCAL_ORIGIN: &str = crate::linux_http::ORIGIN;
 pub const LOCAL_ORIGIN: &str = "hg://localhost";
 
 /// 清空封面 / 播放列表 / Key / 分片与直链范围内存缓存
-pub fn clear_caches() {
+pub fn clear_caches() { clear_stream_caches(); image::clear_cache(); }
+pub fn clear_stream_caches() {
     crate::media_prefetch::clear();
     crate::media_referer::clear();
     crate::media_cenc::clear_cache();
-    image::clear_cache();
     hls::clear_cache();
     segment::clear_cache();
     crate::media_range::clear_range_cache();

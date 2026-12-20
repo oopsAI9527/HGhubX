@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   sourceLibrary: "hghubx_source_library_v1",
   sourceOrganization: "hghubx_source_organization_v1",
   sourceChecks: "hghubx_source_checks_v1",
+  recentSources: "hghubx_recent_sources_v1",
   favoriteDetails: "hghubx_favorite_details_v1",
   favoriteOrder: "hghubx_favorite_order_v1",
   updateDismissed: UPDATE_DISMISSED_KEY,
@@ -428,4 +429,62 @@ export function removeFavoriteOrderEntry(
   if (!(key in byKey)) return;
   delete byKey[key];
   writeFavoriteOrderRecord(byKey);
+}
+
+export const RECENT_SOURCES_CHANGED_EVENT = "hg:recent-sources-changed";
+const MAX_RECENT_SOURCES = 8;
+
+function writeRecentSourceIds(ids: readonly string[]): void {
+  try {
+    if (!ids.length) {
+      localStorage.removeItem(STORAGE_KEYS.recentSources);
+    } else {
+      localStorage.setItem(STORAGE_KEYS.recentSources, JSON.stringify({ version: 1, ids: ids.slice(0, MAX_RECENT_SOURCES) }));
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(RECENT_SOURCES_CHANGED_EVENT));
+    }
+  } catch {
+    /* 存储受限时保持运行态正常 */
+  }
+}
+
+export function readRecentSourceIds(): string[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.recentSources);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { version?: unknown; ids?: unknown } | null;
+    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.ids)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of parsed.ids) {
+      if (typeof item !== "string") continue;
+      const id = item.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= MAX_RECENT_SOURCES) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentSourceId(sourceId: string | null | undefined): string[] {
+  const sid = typeof sourceId === "string" ? sourceId.trim() : "";
+  const current = readRecentSourceIds();
+  if (!sid) return current;
+  const next = [sid, ...current.filter((id) => id !== sid)].slice(0, MAX_RECENT_SOURCES);
+  if (next.length === current.length && next.every((id, idx) => id === current[idx])) return current;
+  writeRecentSourceIds(next);
+  return next;
+}
+
+export function pruneRecentSourceIds(installedIds: ReadonlySet<string>): void {
+  const current = readRecentSourceIds();
+  if (!current.length) return;
+  const next = current.filter((id) => installedIds.has(id));
+  if (next.length === current.length) return;
+  writeRecentSourceIds(next);
 }

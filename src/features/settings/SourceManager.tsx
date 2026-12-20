@@ -885,7 +885,7 @@ export default function SourceManager({
   };
 
   const showFilterSelect = organization.groups.length > 0
-    || (Boolean(state?.sources.length) && (Boolean(sourceQuery.trim()) || activeFilter !== "all"));
+    || (Boolean(state?.sources.length) && (Boolean(sourceQuery.trim()) || activeFilter !== "all" || [...organization.entries.values()].some((entry) => entry.archived)));
   const panelTitle = organizationView?.kind === "groups" ? tr("source.manageGroups") : organizationView?.name ?? tr("nav.sources");
   const closeHeaderPanel = organizationView ? leaveOrganization : onClose;
   const closePanel = !isMobile && openMenu && activeMenuSource ? () => closeMenu(true) : closeHeaderPanel;
@@ -907,6 +907,26 @@ export default function SourceManager({
           <IPin size={15} strokeWidth={1.85} />
         </span>
         <span className="src-menu-label">{activeMenuEntry.pinned ? tr("source.unpin") : tr("source.pin")}</span>
+      </Button>
+      <Button
+        role="menuitem"
+        className="src-menu-item"
+        onClick={() => {
+          const wasArchived = activeMenuEntry.archived;
+          const id = activeMenuSource.id;
+          const err = commitOrganization(prev => updateOrganizationEntry(prev, id, { archived: !wasArchived }));
+          closeMenu(!(wasArchived && activeFilter === "archived"));
+          if (err) toast(err, "info");
+          else {
+            toast(wasArchived ? tr("source.unarchivedSource") : tr("source.archivedSource"), "ok");
+            if (wasArchived && activeFilter === "archived") sourceFilterRef.current?.focus();
+          }
+        }}
+      >
+        <span className="src-menu-icon" aria-hidden="true">
+          <IHistory size={15} strokeWidth={1.85} />
+        </span>
+        <span className="src-menu-label">{activeMenuEntry.archived ? tr("source.unarchive") : tr("source.archive")}</span>
       </Button>
       <Button
         role="menuitem"
@@ -1218,6 +1238,7 @@ export default function SourceManager({
                     { value: "all", label: tr("common.all") },
                     { value: "pinned", label: tr("source.pinned") },
                     { value: "ungrouped", label: tr("settings.ungrouped") },
+                    { value: "archived", label: tr("source.archived") },
                   ] },
                   { label: tr("source.checkStatus"), options: [
                     { value: "check-failed", label: tr("source.checkFailed") },
@@ -1415,6 +1436,9 @@ export default function SourceManager({
                         <span className="src-badge src-badge-pin">
                           <IPinF size={10} /> {tr("source.pinned")}
                         </span>
+                      )}
+                      {entry.archived && (
+                        <span className="src-badge bg-s3 text-mut">{tr("source.archived")}</span>
                       )}
                       {isDemoOfflineSource(src) && (
                         <span className="src-badge src-badge-demo">{tr("common.demo")}</span>

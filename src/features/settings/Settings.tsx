@@ -1344,6 +1344,7 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
           try {
             const res = await api.clearCache();
             clearFavoriteSnapshots();
+            window.dispatchEvent(new Event("hg:home-cache-clear"));
             await readCache();
             setClearOpen(false);
             toast(

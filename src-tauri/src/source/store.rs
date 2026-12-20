@@ -80,6 +80,14 @@ fn default_allow_untrusted() -> bool {
     true
 }
 
+const ACTIVE_SOURCE_FILE: &str = "active.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveSourceFile {
+    active_source_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RegistryFile {
     active_source_id: Option<String>,
@@ -346,6 +354,17 @@ impl SourceStore {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        if let Ok(raw_active) = fs::read(root.join(ACTIVE_SOURCE_FILE)) {
+            if let Ok(active_file) = serde_json::from_slice::<ActiveSourceFile>(&raw_active) {
+                let valid = active_file
+                    .active_source_id
+                    .as_deref()
+                    .is_none_or(|id| registry.records.contains_key(id));
+                if valid {
+                    registry.active_source_id = active_file.active_source_id;
+                }
+            }
+        }
 
         // Eagerly load ONLY the active source's current release and KV; inactive sources and
         // rollback versions are lazy-loaded on demand to keep multi-source cold start fast.
@@ -401,11 +420,22 @@ impl SourceStore {
             .map(|pkg| Arc::new(ActiveSourceSnapshot::from_package(Arc::clone(pkg))));
     }
 
+    fn save_active_source_id(inner: &Inner) -> Result<(), String> {
+        let Some(root) = &inner.root else { return Ok(()) };
+        let payload = ActiveSourceFile {
+            active_source_id: inner.registry.active_source_id.clone(),
+        };
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|e| crate::i18n_err::fmt1("error.sourceStoreIoFailed", e))?;
+        write_atomic(&root.join(ACTIVE_SOURCE_FILE), &bytes)
+    }
+
     fn save_registry(inner: &Inner) -> Result<(), String> {
         let Some(root) = &inner.root else { return Ok(()) };
         let bytes = serde_json::to_vec(&inner.registry)
             .map_err(|e| crate::i18n_err::fmt1("error.sourceStoreIoFailed", e))?;
-        write_atomic(&root.join("registry.json"), &bytes)
+        write_atomic(&root.join("registry.json"), &bytes)?;
+        Self::save_active_source_id(inner)
     }
 
     fn save_package_file_at(root: &Path, pkg: &SourcePackage) -> Result<(), String> {
@@ -1101,6 +1131,7 @@ impl SourceStore {
             .and_then(|(sid, ver)| self.load_or_get_package(sid, ver));
 
         let mut g = self.state.inner.write().unwrap_or_else(|e| e.into_inner());
+        let mut record_mutated = false;
         if let Some(ref target) = id {
             let Some(rec) = g.registry.records.get_mut(target) else {
                 return Err(crate::i18n_err::key("error.sourceNotFound"));
@@ -1109,6 +1140,7 @@ impl SourceStore {
                 if let Some(pkg) = hydrated_pkg.as_ref() {
                     if pkg.manifest.account.is_some() {
                         rec.account = pkg.manifest.account.clone();
+                        record_mutated = true;
                     }
                 }
             }
@@ -1121,13 +1153,27 @@ impl SourceStore {
                         .and_then(|m| m.normalized_cover_aspect())
                     {
                         rec.cover_aspect = Some(aspect.to_string());
+                        record_mutated = true;
                     }
                 }
             }
         }
+        let already_active = g.registry.active_source_id == id
+            && g.active_snapshot
+                .as_ref()
+                .map(|s| s.package.manifest.id.as_str())
+                == id.as_deref();
+        if already_active && !record_mutated {
+            drop(g);
+            return Ok(self.snapshot());
+        }
         g.registry.active_source_id = id;
         Self::refresh_active_snapshot(&mut g);
-        Self::save_registry(&g)?;
+        if record_mutated {
+            Self::save_registry(&g)?;
+        } else {
+            Self::save_active_source_id(&g)?;
+        }
         drop(g);
         Ok(self.snapshot())
     }
