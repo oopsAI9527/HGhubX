@@ -132,12 +132,12 @@ function TvCoverImageLoad({ urls, alt, loading, fallback, adaptive }: {
 }
 
 /** 渲染 TV 端封面，主地址加载失败时按顺序尝试源声明的备选封面。 */
-export function TvCoverImg({ src, fallbacks, alt = "", loading, fallback, adaptive = false, active = true }: {
-  src: string; fallbacks?: readonly string[]; alt?: string; loading?: "lazy" | "eager"; fallback?: ReactNode; adaptive?: boolean; active?: boolean;
+export function TvCoverImg({ src, fallbacks, sourceId, alt = "", loading, fallback, adaptive = false, active = true }: {
+  src: string; fallbacks?: readonly string[]; sourceId?: string | null; alt?: string; loading?: "lazy" | "eager"; fallback?: ReactNode; adaptive?: boolean; active?: boolean;
 }) {
   const tabActive = useContext(TvTabActiveContext);
   if (!active || !tabActive) return <span className="tv-cover-parked" aria-hidden="true" />;
-  const urls = coverCandidates(src, fallbacks);
+  const urls = coverCandidates(src, fallbacks, false, sourceId);
   if (!urls.length) return <>{fallback ?? null}</>;
   return <TvCoverImageLoad key={urls.join("\n")} urls={urls} alt={alt} loading={loading} fallback={fallback} adaptive={adaptive} />;
 }

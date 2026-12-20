@@ -127,6 +127,38 @@ struct StoredRecord {
     installed_at: u64,
 }
 
+/// Pre-parsed media header/decrypt policy for any installed source (active or inactive).
+#[derive(Clone)]
+pub struct SourceMediaPolicy {
+    pub image_decrypt: Option<ImageDecryptSpec>,
+    pub image_headers: Option<ImageHeadersPolicy>,
+    pub default_origin: String,
+}
+
+impl SourceMediaPolicy {
+    fn from_package(package: &SourcePackage) -> Self {
+        let media = package.manifest.media.as_ref();
+        let image_decrypt = media
+            .and_then(|m| m.image_decrypt.as_ref())
+            .and_then(|cfg| parse_image_decrypt(cfg).ok());
+        let image_headers = media
+            .and_then(|m| parse_image_headers(m, &package.manifest.network).ok().flatten());
+        let default_origin = package
+            .manifest
+            .network
+            .origins
+            .iter()
+            .find(|o| !is_wildcard_origin(o))
+            .cloned()
+            .unwrap_or_default();
+        Self {
+            image_decrypt,
+            image_headers,
+            default_origin,
+        }
+    }
+}
+
 /// Pre-parsed, immutable hot snapshot of the active source package so `/img`, `/hls`, `/seg`,
 /// and routing checks avoid re-locking/cloning registry strings or re-parsing manifest policies.
 pub struct ActiveSourceSnapshot {
@@ -141,12 +173,8 @@ pub struct ActiveSourceSnapshot {
 
 impl ActiveSourceSnapshot {
     fn from_package(package: Arc<SourcePackage>) -> Self {
+        let policy = SourceMediaPolicy::from_package(&package);
         let media = package.manifest.media.as_ref();
-        let image_decrypt = media
-            .and_then(|m| m.image_decrypt.as_ref())
-            .and_then(|cfg| parse_image_decrypt(cfg).ok());
-        let image_headers = media
-            .and_then(|m| parse_image_headers(m, &package.manifest.network).ok().flatten());
         let hls_unwrap = media
             .and_then(|m| m.hls_unwrap.as_ref())
             .and_then(|cfg| parse_hls_unwrap(cfg).ok());
@@ -158,17 +186,16 @@ impl ActiveSourceSnapshot {
             .filter(|o| !is_wildcard_origin(o))
             .cloned()
             .collect();
-        let default_origin = fixed_origins.first().cloned().unwrap_or_default();
         let mut allowed_origins = package.manifest.network.origins.clone();
         allowed_origins.extend(package.manifest.network.publish_origins.iter().cloned());
         Self {
             package,
-            image_decrypt,
-            image_headers,
+            image_decrypt: policy.image_decrypt,
+            image_headers: policy.image_headers,
             hls_unwrap,
             fixed_origins,
             allowed_origins,
-            default_origin,
+            default_origin: policy.default_origin,
         }
     }
 }
@@ -178,6 +205,8 @@ struct Inner {
     registry: RegistryFile,
     /// In-memory cache of loaded packages keyed by `(id, version)` (lazy-loaded on demand when bound).
     packages: HashMap<(String, String), Arc<SourcePackage>>,
+    /// Cached per-source image media policy keyed by `(id, version)` for cross-source `/img` loading.
+    media_policies: HashMap<(String, String), Arc<SourceMediaPolicy>>,
     /// Pre-parsed active source snapshot updated on bind/install/activate/rollback/remove.
     active_snapshot: Option<Arc<ActiveSourceSnapshot>>,
     /// Per-source isolated key-value storage.
@@ -296,6 +325,7 @@ impl SourceStore {
                     root: None,
                     registry: RegistryFile::default(),
                     packages: HashMap::new(),
+                    media_policies: HashMap::new(),
                     active_snapshot: None,
                     kv: HashMap::new(),
                     kv_loaded: HashSet::new(),
@@ -353,6 +383,7 @@ impl SourceStore {
         g.root = Some(root);
         g.registry = registry;
         g.packages = packages;
+        g.media_policies.clear();
         Self::refresh_active_snapshot(&mut g);
         g.kv = kv;
         g.kv_loaded = kv_loaded;
@@ -500,6 +531,37 @@ impl SourceStore {
 
     pub fn active_package(&self) -> Option<Arc<SourcePackage>> {
         self.active_snapshot().map(|s| Arc::clone(&s.package))
+    }
+
+    pub fn media_policy_for(&self, id: &str) -> Option<Arc<SourceMediaPolicy>> {
+        let ver = {
+            let g = self.state.inner.read().unwrap_or_else(|e| e.into_inner());
+            if let Some(ref snap) = g.active_snapshot {
+                if snap.package.manifest.id == id {
+                    return Some(Arc::new(SourceMediaPolicy {
+                        image_decrypt: snap.image_decrypt.clone(),
+                        image_headers: snap.image_headers.clone(),
+                        default_origin: snap.default_origin.clone(),
+                    }));
+                }
+            }
+            let rec = g.registry.records.get(id)?;
+            if let Some(cached) = g.media_policies.get(&(rec.id.clone(), rec.version.clone())) {
+                return Some(Arc::clone(cached));
+            }
+            rec.version.clone()
+        };
+        let pkg = self.load_or_get_package(id, &ver)?;
+        let policy = Arc::new(SourceMediaPolicy::from_package(&pkg));
+        let mut g = self.state.inner.write().unwrap_or_else(|e| e.into_inner());
+        if g.registry.records.get(id).is_some_and(|r| r.version == ver) {
+            let entry = g
+                .media_policies
+                .entry((id.to_string(), ver))
+                .or_insert_with(|| Arc::clone(&policy));
+            return Some(Arc::clone(entry));
+        }
+        Some(policy)
     }
 
     pub fn get_package(&self, id: &str) -> Option<Arc<SourcePackage>> {
@@ -858,6 +920,7 @@ impl SourceStore {
             installed_at,
         };
 
+        g.media_policies.retain(|(k, _), _| k != &id);
         g.packages.insert((id.clone(), pkg.manifest.version.clone()), pkg);
         g.registry.records.insert(id.clone(), rec.clone());
         if activate_if_none && g.registry.active_source_id.is_none() {
@@ -986,6 +1049,7 @@ impl SourceStore {
             };
             // Drop any stale cached release for this id; keep only active package resident in RAM
             // (or all packages when running in-memory without a disk root, e.g. unit tests).
+            g.media_policies.retain(|(k, _), _| k != &id);
             if g.root.is_some() {
                 g.packages.retain(|(k, _), _| k != &id);
             } else {
@@ -1130,6 +1194,7 @@ impl SourceStore {
             signature: rec.signature,
             installed_at: unix_secs().max(rec.installed_at.saturating_add(1)),
         };
+        g.media_policies.retain(|(k, _), _| k != id);
         g.registry.records.insert(id.to_string(), rolled.clone());
         Self::refresh_active_snapshot(&mut g);
         Self::save_registry(&g)?;
@@ -1147,6 +1212,7 @@ impl SourceStore {
             g.registry.active_source_id = None;
             g.active_snapshot = None;
         }
+        g.media_policies.retain(|(k, _), _| k != id);
         g.packages.retain(|(k, _), _| k != id);
         g.kv.remove(id);
         g.kv_loaded.remove(id);
@@ -1183,6 +1249,7 @@ impl SourceStore {
             }
         }
         let removed_set: HashSet<&str> = removed.iter().map(String::as_str).collect();
+        g.media_policies.retain(|(k, _), _| !removed_set.contains(k.as_str()));
         g.packages.retain(|(k, _), _| !removed_set.contains(k.as_str()));
         for id in &removed {
             g.kv.remove(id);

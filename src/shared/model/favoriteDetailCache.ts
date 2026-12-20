@@ -30,7 +30,7 @@ type Snapshot = { videos: Record<number, Detail>; posts: Record<number, Post> };
 type Store = { version: 2; buckets: Record<string, Snapshot> };
 
 const MAX_ENTRIES_PER_KIND = 600;
-const MAX_BUCKETS = 16;
+const MAX_BUCKETS = 64;
 const MAX_COVER_FALLBACKS = 4;
 const MAX_TAGS = 32;
 const WRITE_DEBOUNCE_MS = 1000;
@@ -384,5 +384,78 @@ export function clearFavoriteSnapshots(): void {
   } catch { /* ignore */ }
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(FAVORITE_SNAPSHOTS_CLEARED_EVENT));
+  }
+}
+
+/** 增量写入单条收藏详情快照，不裁剪同桶其他条目（供收藏当下即时保存与非当前源回填使用）。 */
+export function upsertFavoriteSnapshotEntry(
+  scope: FavoriteSnapshotScope,
+  entry: { video?: Detail; post?: Post },
+): void {
+  const bucketKey = resolveBucketKey(scope);
+  if (!bucketKey) return;
+  const store = load();
+  const hadBucket = Object.prototype.hasOwnProperty.call(store.buckets, bucketKey);
+  const previous = hadBucket ? store.buckets[bucketKey] : { videos: {}, posts: {} };
+  const videos: Record<number, Detail> = { ...previous.videos };
+  const posts: Record<number, Post> = { ...previous.posts };
+  let changed = false;
+
+  if (entry.video) {
+    const item = sanitizeVideo(entry.video as unknown as Record<string, unknown>);
+    if (item) {
+      delete videos[item.id];
+      videos[item.id] = item;
+      const keys = Object.keys(videos);
+      if (keys.length > MAX_ENTRIES_PER_KIND) {
+        for (const dropKey of keys.slice(0, keys.length - MAX_ENTRIES_PER_KIND)) {
+          delete videos[Number(dropKey)];
+        }
+      }
+      changed = true;
+    }
+  }
+  if (entry.post) {
+    const item = sanitizePost(entry.post as unknown as Record<string, unknown>);
+    if (item) {
+      delete posts[item.id];
+      posts[item.id] = item;
+      const keys = Object.keys(posts);
+      if (keys.length > MAX_ENTRIES_PER_KIND) {
+        for (const dropKey of keys.slice(0, keys.length - MAX_ENTRIES_PER_KIND)) {
+          delete posts[Number(dropKey)];
+        }
+      }
+      changed = true;
+    }
+  }
+  if (!changed) return;
+
+  const nextBucket: Snapshot = { videos, posts };
+  const nextBucketJson = serializeBucket(nextBucket);
+  const prevBucketJson = hadBucket ? serializedBucketJson.get(bucketKey) : undefined;
+  if (hadBucket && nextBucketJson === prevBucketJson && flushTimer === undefined) return;
+
+  delete store.buckets[bucketKey];
+  serializedBucketJson.delete(bucketKey);
+  store.buckets[bucketKey] = nextBucket;
+  serializedBucketJson.set(bucketKey, nextBucketJson);
+  const keys = Object.keys(store.buckets);
+  for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_BUCKETS))) {
+    delete store.buckets[stale];
+    serializedBucketJson.delete(stale);
+  }
+  ensureFlushListeners();
+  cancelFlushTimer();
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (lastWrite === 0 || now - lastWrite >= WRITE_DEBOUNCE_MS) {
+    writeStoreNow(store);
+  } else if (typeof window !== "undefined") {
+    flushTimer = window.setTimeout(() => {
+      flushTimer = undefined;
+      writeStoreNow(store);
+    }, WRITE_DEBOUNCE_MS);
+  } else {
+    writeStoreNow(store);
   }
 }

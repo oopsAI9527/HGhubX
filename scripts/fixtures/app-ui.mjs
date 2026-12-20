@@ -215,6 +215,9 @@ export function installFixture({ theme, titles, metrics = [], metricPages = 1, m
       if (command === "api_rank") return paged(cards.map((card, index) => ({ ...card, rank: index + 1, video_id: card.id, metric_value: card.hot, metric_label: "热度" })));
       if (command === "api_search_hot") return paged(titles.map((title, index) => ({ video_id: index + 1, title, plays: `${550 - index * 10}.1w播放量` })));
       if (command === "api_video") return { ...cards[(args.id - 1) % cards.length], counts: { collect: 900, comment: 20, hot: 286000, like: 1800 }, episodes: [] };
+      if (command === "source_sessions") return {};
+      if (command === "source_video_detail") return { ...cards[(args.id - 1) % cards.length], counts: { collect: 900, comment: 20, hot: 286000, like: 1800 }, episodes: [] };
+      if (command === "source_post_detail") return { id: args.id, title: `帖子 ${args.id}`, cover: "", tags: [], hot: 0 };
       if (command === "api_login") {
         if (args.username === "profile-fixture") return { user: { id: 9, username: "fixture", nickname: "示例用户", avatar: "", avatar_color: "#63748b", counts: {} } };
         throw "账号或密码不正确";

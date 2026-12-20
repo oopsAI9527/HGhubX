@@ -3,7 +3,7 @@ import { api, DEFAULT_ACCOUNT_FEATURES, type ResolvedAccountFeatures } from "../
 import type { AccountHistoryItem, AccountIdentity, AccountInteractions, User } from "../api/types";
 import type { WatchProgress } from "./store";
 import { autoLineEnabled, pickLine, waitForPendingLinePick } from "../network/autoLine";
-import { STORAGE_KEYS } from "../storage/storage";
+import { recordFavoriteAdded, removeFavoriteOrderEntry, STORAGE_KEYS } from "../storage/storage";
 import { clearUserFavoriteSnapshots } from "./favoriteDetailCache";
 import { formatI18nList, tr } from "../i18n";
 import { MAX_LAN_HISTORY_ITEMS, mergeSourceLibraryBucket } from "../lan/merge";
@@ -31,6 +31,15 @@ export type PeerLibraryMergeResult = {
 
 export type MultiSourceMergeResult = PeerLibraryMergeResult & {
   sourcesMerged: number;
+};
+
+export type SourceLibrarySnapshot = {
+  favs: number[];
+  postFavs: number[];
+  history: WatchProgress[];
+  favEpCounts: Record<number, number>;
+  isAccountBucket: boolean;
+  userId: number | null;
 };
 
 /** External watch-history store so 5s playback ticks never fan out to monolithic useStore() consumers. */
@@ -977,6 +986,8 @@ export function useAccountData(initialGuest: GuestData, saveGuest: (data: GuestD
     `collect:${kind}:${id}`,
     auth => kind === "video" ? api.collect(id, on, auth) : api.postCollect(id, on, auth),
     data => {
+      if (on) recordFavoriteAdded(state.current!.sourceId, kind, id);
+      else removeFavoriteOrderEntry(state.current!.sourceId, kind, id);
       if (kind !== "video") return { ...data, postFavs: selected(data.postFavs, id, on) };
       const favs = selected(data.favs, id, on);
       const nextCounts = { ...(data.favEpCounts || {}) };
@@ -1396,6 +1407,109 @@ export function useAccountData(initialGuest: GuestData, saveGuest: (data: GuestD
     return out;
   }, []);
 
+  const findAccountBucketKey = (
+    session?: { userId: number; origin: string } | null,
+    sourceOrigins?: readonly string[],
+  ): string | null => {
+    if (!session || !Number.isSafeInteger(session.userId) || session.userId <= 0) return null;
+    const candidates: string[] = [];
+    const pushOrigin = (raw: string | undefined) => {
+      const trimmed = raw?.trim();
+      if (!trimmed) return;
+      const stripped = trimmed.replace(/\/+$/, "");
+      if (trimmed && !candidates.includes(trimmed)) candidates.push(trimmed);
+      if (stripped && !candidates.includes(stripped)) candidates.push(stripped);
+    };
+    pushOrigin(session.origin);
+    for (const origin of sourceOrigins ?? []) {
+      if (!origin.includes("*")) pushOrigin(origin);
+    }
+    for (const origin of candidates) {
+      const key = JSON.stringify([origin, session.userId]);
+      if (hasAccountBucket(key)) return key;
+    }
+    return null;
+  };
+
+  const readSourceLibrarySnapshot = useCallback((
+    sourceId: string,
+    session?: { userId: number; origin: string } | null,
+    sourceOrigins?: readonly string[],
+  ): SourceLibrarySnapshot => {
+    const sid = sourceId.trim();
+    const accountKey = findAccountBucketKey(session, sourceOrigins);
+    if (accountKey) {
+      const bucket = getAccountBucket(accountKey) ?? empty();
+      return {
+        favs: bucket.favs,
+        postFavs: bucket.postFavs,
+        history: bucket.history,
+        favEpCounts: bucket.favEpCounts || {},
+        isAccountBucket: true,
+        userId: session!.userId,
+      };
+    }
+    const guestBucket = sid ? getSourceBucket(sid) : undefined;
+    return {
+      favs: guestBucket?.favs ?? [],
+      postFavs: guestBucket?.postFavs ?? [],
+      history: guestBucket?.history ?? [],
+      favEpCounts: guestBucket?.favEpCounts || {},
+      isAccountBucket: false,
+      userId: null,
+    };
+  }, []);
+
+  const removeOtherSourceFavorite = useCallback((
+    sourceId: string,
+    kind: Kind,
+    id: number,
+    session?: { userId: number; origin: string } | null,
+    sourceOrigins?: readonly string[],
+  ): boolean => {
+    const sid = sourceId.trim();
+    if (!sid || sid === guestSourceId.current || !Number.isSafeInteger(id) || id <= 0) return false;
+    const accountKey = findAccountBucketKey(session, sourceOrigins);
+    if (accountKey) {
+      const existing = getAccountBucket(accountKey);
+      if (!existing) return false;
+      const list = kind === "video" ? existing.favs : existing.postFavs;
+      if (!list.includes(id)) return false;
+      const nextFavs = kind === "video" ? existing.favs.filter(x => x !== id) : existing.favs;
+      const nextPostFavs = kind === "post" ? existing.postFavs.filter(x => x !== id) : existing.postFavs;
+      const nextCounts = { ...(existing.favEpCounts || {}) };
+      if (kind === "video") delete nextCounts[id];
+      setAccountBucket(accountKey, sanitize({
+        ...existing,
+        favs: nextFavs,
+        postFavs: nextPostFavs,
+        favEpCounts: sanitizeEpCounts(nextCounts, nextFavs),
+      }));
+      removeFavoriteOrderEntry(sid, kind, id);
+      try { persistAccountsStore(); } catch { /* 保留内存修改 */ }
+      if (mounted.current) render();
+      return true;
+    }
+    const existing = getSourceBucket(sid);
+    if (!existing) return false;
+    const list = kind === "video" ? existing.favs : existing.postFavs;
+    if (!list.includes(id)) return false;
+    const nextFavs = kind === "video" ? existing.favs.filter(x => x !== id) : existing.favs;
+    const nextPostFavs = kind === "post" ? existing.postFavs.filter(x => x !== id) : existing.postFavs;
+    const nextCounts = { ...(existing.favEpCounts || {}) };
+    if (kind === "video") delete nextCounts[id];
+    setSourceBucket(sid, sanitize({
+      ...existing,
+      favs: nextFavs,
+      postFavs: nextPostFavs,
+      favEpCounts: sanitizeEpCounts(nextCounts, nextFavs),
+    }));
+    removeFavoriteOrderEntry(sid, kind, id);
+    try { saveSourceBuckets(); } catch { /* 保留内存修改 */ }
+    if (mounted.current) render();
+    return true;
+  }, []);
+
   const actionPending = useCallback((key: string) => pending.current.has(key), []);
   const toggleLikeLocal = useCallback((id: number) => localToggle("likes", id), [localToggle]);
   const toggleFavLocal = useCallback((id: number) => localToggle("favs", id), [localToggle]);
@@ -1412,6 +1526,7 @@ export function useAccountData(initialGuest: GuestData, saveGuest: (data: GuestD
     const likeEpSet = s.data.likeEpisodes ? likeEpSetOf(s.data.likeEpisodes) : null;
     return {
       user: s.user, setUser, setGuestSource, setAccountEnabled, setAccountFeatures, setSilentReloginEnabled, resetUnsupported, restoreSession, generation, logout, accountScope: `${s.key}:${s.generation}`, accountSync: s.sync,
+      sourceLibraryRevision: rev,
       syncAccount, likes: s.data.likes, favs: s.data.favs, postLikes: s.data.postLikes, postFavs: s.data.postFavs, follows: s.data.follows, history: s.data.history,
       favSet, postFavSet, likeSet, postLikeSet, followSet,
       favEpCounts: s.data.favEpCounts || {}, seedFavoriteEpisodes, ackFavoriteEpisodes,
@@ -1420,7 +1535,8 @@ export function useAccountData(initialGuest: GuestData, saveGuest: (data: GuestD
         : ep !== undefined && likeEpSet ? likeEpSet.has(`${id}:${ep}`) : likeSet.has(id),
       isFollowing: (id: number) => followSet.has(id),
       setCollected, setLiked, setFollowing, addHistory, clearHistory, removeHistory, mergePeerLibrary, mergePeerLibraries, exportSourceLibraries,
+      readSourceLibrarySnapshot, removeOtherSourceFavorite,
       actionPending, toggleLikeLocal, toggleFavLocal, toggleFollowLocal,
     };
-  }, [rev, drawTick, setUser, setGuestSource, setAccountEnabled, setAccountFeatures, setSilentReloginEnabled, resetUnsupported, restoreSession, generation, logout, syncAccount, seedFavoriteEpisodes, ackFavoriteEpisodes, setCollected, setLiked, setFollowing, addHistory, clearHistory, removeHistory, mergePeerLibrary, mergePeerLibraries, exportSourceLibraries, actionPending, toggleLikeLocal, toggleFavLocal, toggleFollowLocal]);
+  }, [rev, drawTick, setUser, setGuestSource, setAccountEnabled, setAccountFeatures, setSilentReloginEnabled, resetUnsupported, restoreSession, generation, logout, syncAccount, seedFavoriteEpisodes, ackFavoriteEpisodes, setCollected, setLiked, setFollowing, addHistory, clearHistory, removeHistory, mergePeerLibrary, mergePeerLibraries, exportSourceLibraries, readSourceLibrarySnapshot, removeOtherSourceFavorite, actionPending, toggleLikeLocal, toggleFavLocal, toggleFollowLocal]);
 }

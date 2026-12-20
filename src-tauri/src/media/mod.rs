@@ -110,7 +110,7 @@ pub(crate) async fn handle_body(path: &str, query: &str, origin: &str, range: Op
         "/img" => if crate::media_referer::is_inline_media_url(&target) {
             respond_body(404, "text/plain", MediaBody::Static(b"not found"), "no-store")
         } else {
-            match load_image(&target).await {
+            match load_image(&target, crate::media_referer::extract_query_sid(query)).await {
                 Ok((kind, bytes)) => serve_cached_body(&kind, bytes, range, PROXIED_IMAGE_CACHE_CONTROL),
                 Err(e) => respond_error(proxy_err_status(&e), e),
             }

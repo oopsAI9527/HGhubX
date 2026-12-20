@@ -198,6 +198,9 @@ html[data-cover-aspect="square"] .ios-image[data-cover-fit="contain"] .ios-image
 @media(hover:hover) { .ios-poster:hover .ios-poster-play { opacity:1; } }
 .ios-poster:active .ios-poster-art { opacity:.8; }
 .ios-poster-title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; margin-top:10px; color:var(--p-on); font-size:15px; line-height:1.4; font-weight:600; letter-spacing:-.2px; }
+.ios-poster-meta { display:flex; align-items:center; gap:6px; min-width:0; margin-top:4px; }
+.ios-poster-meta .ios-poster-subtitle { flex:1 1 auto; min-width:0; margin-top:0; }
+.ios-poster-source { flex:0 1 auto; max-width:52%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:1.5px 6px; border-radius:999px; background:var(--p-s3); border:1px solid var(--ios-edge); color:var(--p-on); font-size:11px; font-weight:600; line-height:1.35; }
 .ios-poster-subtitle { color:var(--p-mut); display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; line-height:1.5; margin-top:4px; }
 .ios-row-card { flex:none; width:var(--poster-row-w-legacy,150px); width:var(--poster-row-w,clamp(136px,35vw,168px)); scroll-snap-align:start; min-width:0; }
 html[data-cover-aspect="landscape"] .ios-poster-play { left:calc(50% - 21px); top:calc(50% - 21px); width:42px; height:42px; }

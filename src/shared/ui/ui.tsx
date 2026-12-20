@@ -228,10 +228,10 @@ export function observeShimmer(el: HTMLElement, fallbackVisible = false): () => 
   };
 }
 
-export function Img({ src, fallbacks, alt = "", className = "", eager = false, fetchPriority, raw = false, loadingIndicator = false, adaptive = false, coverRole = "video", shimmer = true, onError }: {
-  src: string; fallbacks?: readonly string[]; alt?: string; className?: string; eager?: boolean; fetchPriority?: "high" | "low" | "auto"; raw?: boolean; loadingIndicator?: boolean; adaptive?: boolean; coverRole?: CoverRole; shimmer?: boolean; onError?: () => void;
+export function Img({ src, fallbacks, sourceId, alt = "", className = "", eager = false, fetchPriority, raw = false, loadingIndicator = false, adaptive = false, coverRole = "video", shimmer = true, onError }: {
+  src: string; fallbacks?: readonly string[]; sourceId?: string | null; alt?: string; className?: string; eager?: boolean; fetchPriority?: "high" | "low" | "auto"; raw?: boolean; loadingIndicator?: boolean; adaptive?: boolean; coverRole?: CoverRole; shimmer?: boolean; onError?: () => void;
 }) {
-  const urls = coverCandidates(src, fallbacks, raw);
+  const urls = coverCandidates(src, fallbacks, raw, sourceId);
   // 每个候选列表独立持有状态，避免换图后的 effect 把缓存命中的 onLoad 重置掉。
   return <ImageLoad key={urls.join("\n")} urls={urls} alt={alt} className={className} eager={eager} fetchPriority={fetchPriority} raw={raw} loadingIndicator={loadingIndicator} adaptive={adaptive} coverRole={coverRole} shimmer={shimmer} onError={onError} />;
 }

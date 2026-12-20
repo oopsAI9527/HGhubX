@@ -407,6 +407,24 @@ impl SessionStore {
             .map(|cur| cur.origin.clone())
     }
 
+    /// Return non-secret `(user_id, origin)` summaries for every stored source session.
+    /// Never exposes tokens or credentials.
+    pub fn session_summaries(&self) -> HashMap<String, (i64, String)> {
+        let state = lock(&self.state);
+        let mut out = HashMap::new();
+        for (sid, sess) in &state.sessions {
+            if sid.is_empty() || sess.token.is_empty() || sess.origin.is_empty() {
+                continue;
+            }
+            if let Some(uid) = sess.user.get("id").and_then(serde_json::Value::as_i64) {
+                if uid > 0 {
+                    out.insert(sid.clone(), (uid, sess.origin.clone()));
+                }
+            }
+        }
+        out
+    }
+
     /// Trusted-line switch: the upstream lines of one source share an account system,
     /// so a login may follow a switch when BOTH the old and the new origin are
     /// credential-trusted (fixed line, or a mirror confirmed by a trusted

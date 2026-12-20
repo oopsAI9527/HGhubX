@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import type { Detail, Episode, Post, User } from "../../shared/api/types";
 import { detailEpisodeCount } from "../../shared/model/favoriteProgress";
-import { ACTION_TOAST_SLOT, type Toast } from "../../shared/model/store";
+import { upsertFavoriteSnapshotEntry } from "../../shared/model/favoriteDetailCache";
+import { ACTION_TOAST_SLOT, useSourceState, type Toast } from "../../shared/model/store";
 import type { VideoHandle } from "../playback";
 import { tr } from "../../shared/i18n";
 
@@ -56,6 +57,7 @@ export function useFeedActions({
   videoRef, mounted, actionContext, accountScope, lineEpoch, curId, curEp, kind, meta, detail, posts,
   user, follows, isLiked, isFav, setLiked, setCollected, setFollowing, toggleFollowLocal, actionPending, toast,
 }: Args) {
+  const { activeSource } = useSourceState();
   const [heartBurst, setHeartBurst] = useState(0);
   const pendingActions = useRef(new Set<string>());
 
@@ -94,6 +96,30 @@ export function useFeedActions({
     const knownEpisodes = kind === "video" ? (detail ? detailEpisodeCount(detail) : meta.episodes.length) : undefined;
     try {
       await setCollected(kind, curId, on, knownEpisodes);
+      if (on && actionIsCurrent()) {
+        const scope = { sourceId: activeSource?.id, userId: user?.id ?? null };
+        if (kind === "video") {
+          const snapshotVideo: Detail | null = detail ?? (meta.title.trim() ? {
+            id: curId,
+            title: meta.title,
+            cover: meta.cover,
+            cover_fallbacks: meta.cover_fallbacks,
+            tags: meta.tags,
+            score: meta.score,
+            episode_count: knownEpisodes ?? meta.episodes.length,
+            total_episodes: knownEpisodes ?? meta.episodes.length,
+            episodes: meta.episodes,
+            is_finished: false,
+            is_original: 0,
+            counts: { like: meta.like, comment: meta.comment, collect: meta.collect, hot: 0 },
+            author: { id: meta.authorId, name: meta.author },
+            description: meta.desc,
+          } : null);
+          if (snapshotVideo) upsertFavoriteSnapshotEntry(scope, { video: snapshotVideo });
+        } else if (posts[curId]) {
+          upsertFavoriteSnapshotEntry(scope, { post: posts[curId] });
+        }
+      }
       if (actionIsCurrent()) toast(on ? tr("feed.savedToFavorites") : tr("common.removedFromFavorites"), on ? "star" : "info", ACTION_TOAST_SLOT);
     } catch (error) {
       if (actionIsCurrent()) toast(error instanceof Error ? error.message : tr("feed.failedToUpdateFavoritePleaseRetry"), "info", ACTION_TOAST_SLOT);

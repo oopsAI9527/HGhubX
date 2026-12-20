@@ -1997,6 +1997,121 @@ pub(crate) fn active_hls_unwrap() -> Option<super::manifest::HlsUnwrapSpec> {
     store_arc().active_snapshot()?.hls_unwrap
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceSessionSummary {
+    pub user_id: i64,
+    pub origin: String,
+}
+
+#[tauri::command]
+pub fn source_sessions(
+    session: tauri::State<'_, Arc<crate::session::SessionStore>>,
+) -> HashMap<String, SourceSessionSummary> {
+    session
+        .session_summaries()
+        .into_iter()
+        .map(|(sid, (user_id, origin))| (sid, SourceSessionSummary { user_id, origin }))
+        .collect()
+}
+
+fn is_origin_in_fixed(pkg: &super::manifest::SourcePackage, origin: &str) -> bool {
+    let norm = crate::net::normalize_base(origin)
+        .unwrap_or_else(|| origin.trim_end_matches('/').to_string());
+    if norm.is_empty() {
+        return false;
+    }
+    pkg.manifest.network.origins.iter().any(|entry| {
+        !super::manifest::is_wildcard_origin(entry) && {
+            let candidate = crate::net::normalize_base(entry)
+                .unwrap_or_else(|| entry.trim_end_matches('/').to_string());
+            !candidate.is_empty() && candidate.eq_ignore_ascii_case(&norm)
+        }
+    })
+}
+
+async fn invoke_source_read_detail(
+    session: &Arc<crate::session::SessionStore>,
+    source_id: &str,
+    method: &str,
+    id: i64,
+) -> Result<Value, String> {
+    let sid = source_id.trim();
+    if sid.is_empty() || id <= 0 {
+        return Err(crate::i18n_err::key("error.sourceNotFound"));
+    }
+    let sid_owned = sid.to_string();
+    let pkg = tokio::task::spawn_blocking(move || store_arc().get_package(&sid_owned))
+        .await
+        .map_err(|_| crate::i18n_err::key("error.sourceNotFound"))?
+        .ok_or_else(|| crate::i18n_err::key("error.sourceNotFound"))?;
+    if sid == active_source_id().as_str() {
+        let origin = crate::net::base();
+        let token = if !origin.is_empty() {
+            session.token(sid, &origin).filter(|_| {
+                !crate::network_policy::strict_security() || crate::net::trusted_auth_origin(&origin)
+            })
+        } else {
+            None
+        };
+        return invoke_active_with_interaction(method, json!({ "id": id }), token, None, false).await;
+    }
+    let stored_origin = pkg
+        .manifest
+        .capabilities
+        .account
+        .then(|| session.stored_origin(sid))
+        .flatten();
+    let fixed_origin = pkg
+        .manifest
+        .network
+        .origins
+        .iter()
+        .find(|entry| !super::manifest::is_wildcard_origin(entry))
+        .map(|entry| {
+            crate::net::normalize_base(entry)
+                .unwrap_or_else(|| entry.trim_end_matches('/').to_string())
+        });
+    let base_override = stored_origin.clone().or(fixed_origin);
+    let auth_token = if pkg.manifest.capabilities.account {
+        base_override.as_ref().and_then(|origin| {
+            let trusted = !crate::network_policy::strict_security()
+                || is_origin_in_fixed(&pkg, origin);
+            trusted.then(|| session.token(sid, origin)).flatten()
+        })
+    } else {
+        None
+    };
+    super::runtime::invoke_source_with_ctx(
+        store_arc(),
+        pkg,
+        method,
+        json!({ "id": id }),
+        auth_token,
+        base_override,
+        Some(12),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn source_video_detail(
+    session: tauri::State<'_, Arc<crate::session::SessionStore>>,
+    source_id: String,
+    id: i64,
+) -> Result<Value, String> {
+    invoke_source_read_detail(&session, &source_id, "detail", id).await
+}
+
+#[tauri::command]
+pub async fn source_post_detail(
+    session: tauri::State<'_, Arc<crate::session::SessionStore>>,
+    source_id: String,
+    id: i64,
+) -> Result<Value, String> {
+    invoke_source_read_detail(&session, &source_id, "postDetail", id).await
+}
+
 pub(crate) async fn invoke_active(
     method: &str,
     input: Value,

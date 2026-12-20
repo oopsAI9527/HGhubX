@@ -319,3 +319,127 @@ pub(crate) async fn fetch_body(
         headers_ms,
     }
 }
+
+/// Fetch and decode a cover image using either the active source policy or an explicit
+/// installed source's `SourceMediaPolicy` (for cross-source merged favorites).
+pub(crate) async fn fetch_and_decode_image(
+    url: &str,
+    source_id: Option<&str>,
+) -> Result<(String, Vec<u8>), String> {
+    let active_sid = crate::source::active_source_id();
+    let target_sid = source_id.map(str::trim).filter(|s| !s.is_empty());
+    let Some(sid) = target_sid.filter(|sid| *sid != active_sid.as_str()) else {
+        let (_, bytes) = crate::net::fetch_image_bytes(url).await?;
+        return crate::media_unwrap::decode_image_response(
+            bytes,
+            crate::source::active_image_decrypt(),
+        )
+        .await;
+    };
+    let sid_owned = sid.to_string();
+    let policy = tokio::task::spawn_blocking(move || crate::source::source_media_policy(&sid_owned))
+        .await
+        .ok()
+        .flatten();
+    let (base_origin, image_headers, image_decrypt) = match policy {
+        Some(p) => (
+            p.default_origin.clone(),
+            p.image_headers.clone(),
+            p.image_decrypt.clone(),
+        ),
+        None => (String::new(), None, None),
+    };
+    let target_url = url::Url::parse(url).ok();
+    let mut public_dns = false;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let resource = if crate::playback_log::enabled() {
+        crate::playback_log::resource_id(url)
+    } else {
+        String::new()
+    };
+    let mut last_err = String::from("network error");
+    let mut bytes_out: Option<Vec<u8>> = None;
+    for attempt in 1u32..=2 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining < Duration::from_secs(2) {
+            last_err = "NET_TIMEOUT".to_string();
+            break;
+        }
+        let attempt_timeout = remaining.min(Duration::from_secs(6));
+        let fetched = async {
+            let resp = crate::media_referer::get_image_with_fallback_for_source(
+                url,
+                &resource,
+                attempt,
+                attempt_timeout,
+                deadline,
+                public_dns,
+                &base_origin,
+                image_headers.clone(),
+            )
+            .await?;
+            if !resp.status().is_success() {
+                return Err(format!("HTTP {}", resp.status().as_u16()));
+            }
+            if resp.content_length().is_some_and(|n| n > MAX_FETCH_BYTES as u64) {
+                return Err(ERR_RESPONSE_TOO_LARGE.into());
+            }
+            let expected_total = resp.content_length();
+            let mut bytes = Vec::new();
+            let mut resp = resp;
+            let body_budget = deadline.saturating_duration_since(Instant::now());
+            if body_budget.is_zero() {
+                return Err("NET_TIMEOUT".to_string());
+            }
+            tokio::time::timeout(body_budget, async {
+                while let Some(chunk) = resp.chunk().await.map_err(|e| err_text(&e))? {
+                    let next_len = bytes.len().saturating_add(chunk.len());
+                    if next_len > MAX_FETCH_BYTES {
+                        return Err(ERR_RESPONSE_TOO_LARGE.into());
+                    }
+                    if expected_total.is_some_and(|total| next_len as u64 > total) {
+                        return Err(ERR_RESPONSE_EXCEEDS_DECLARED_LENGTH.into());
+                    }
+                    crate::media_stats::record_rx(chunk.len() as u64);
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok::<(), String>(())
+            })
+            .await
+            .map_err(|_| "NET_TIMEOUT".to_string())??;
+            Ok::<Vec<u8>, String>(bytes)
+        }
+        .await;
+        match fetched {
+            Ok(bytes) => {
+                bytes_out = Some(bytes);
+                break;
+            }
+            Err(err) => {
+                last_err = err;
+                let fatal = is_response_size_error(&last_err)
+                    || matches!(
+                        crate::playback_log::error_kind(&last_err),
+                        "https_downgrade_denied"
+                            | "private_address_denied"
+                            | "target_policy_denied"
+                            | "redirect_error"
+                    )
+                    || matches!(last_err.as_str(), "HTTP 403" | "HTTP 404" | "HTTP 410" | "HTTP 451");
+                if fatal {
+                    break;
+                }
+                if attempt < 2 {
+                    if target_url.as_ref().is_some_and(|t| {
+                        !crate::net::proxy_active(t) && crate::media_dns::eligible(t, &last_err)
+                    }) {
+                        public_dns = true;
+                    }
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                }
+            }
+        }
+    }
+    let bytes = bytes_out.ok_or(last_err)?;
+    crate::media_unwrap::decode_image_response(bytes, image_decrypt).await
+}

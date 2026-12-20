@@ -359,6 +359,69 @@ export async function hydrateLibraryContent(content: TvContent, isCurrent: () =>
   if (committed) changed({ kind: "upsert", sourceId: sid, entry: committed, reason: "hydrate" });
   return Boolean(committed);
 }
+export type TvCrossSourceLibraryEntry = TvLibraryEntry & { sourceId: string | null };
+
+/**
+ * List favorites across all installed sources from IndexedDB without modifying active-source `listLibrary()`.
+ */
+export async function listAllSourceFavorites(
+  installedSourceIds?: Iterable<string>,
+): Promise<TvCrossSourceLibraryEntry[]> {
+  const db = await database();
+  if (activeSourceId) await claimLegacyUnscopedRows(db, activeSourceId);
+  const transaction = db.transaction("library", "readonly");
+  const completed = done(transaction);
+  const request = transaction.objectStore("library").getAll();
+  await completed;
+
+  const allowed = installedSourceIds ? new Set(installedSourceIds) : null;
+  const rows: TvCrossSourceLibraryEntry[] = [];
+  for (const raw of (request.result as TvLibraryEntry[]) || []) {
+    if (!raw || !raw.favorite) continue;
+    const parsed = parseStorageKey(raw.key);
+    if (!parsed) continue;
+    const sid = parsed.sourceId ?? activeSourceId;
+    if (allowed && (!sid || !allowed.has(sid))) continue;
+    rows.push({
+      ...raw,
+      sourceId: sid,
+      key: parsed.itemKey,
+      ...(raw.progress ? { progress: { ...raw.progress, key: parsed.itemKey } } : {}),
+    });
+  }
+  return rows.sort((a, b) => (b.progress?.updatedAt ?? 0) - (a.progress?.updatedAt ?? 0) || a.key.localeCompare(b.key));
+}
+
+export async function hydrateLibraryContentForSource(
+  sourceId: string | null,
+  content: TvContent,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const sid = resolveSourceId(sourceId);
+  if (!isCurrent()) return false;
+  const clean = metadataOnly({ ...content, metadataState: "ready" }), itemKey = contentKey(clean), key = storageKey(sid, itemKey);
+  const db = await database();
+  if (!isCurrent()) return false;
+  const transaction = db.transaction("library", "readwrite"), completed = done(transaction);
+  const store = transaction.objectStore("library"), request = store.get(key);
+  let committed: TvLibraryEntry | undefined;
+  request.onsuccess = () => {
+    const existing = request.result as TvLibraryEntry | undefined;
+    if (!isCurrent() || !existing || (!existing.favorite && !existing.progress) || !needsLibraryMetadata(existing.content)) return;
+    const normalizedProgress = existing.progress ? { ...existing.progress, key: itemKey, content: clean } : undefined;
+    committed = {
+      ...existing,
+      key: itemKey,
+      content: clean,
+      ...(normalizedProgress ? { progress: normalizedProgress } : {}),
+    };
+    store.put({ ...committed, key });
+  };
+  await completed;
+  if (committed) changed({ kind: "upsert", sourceId: sid, entry: committed, reason: "hydrate" });
+  return Boolean(committed);
+}
+
 export const setFavorite = (content: TvContent, favorite: boolean): Promise<void> => update(
   content,
   current => ({ ...current, favorite }),

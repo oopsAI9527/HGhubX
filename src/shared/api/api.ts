@@ -66,18 +66,22 @@ export const LOCAL =
 
 const SAFE_INLINE_IMAGE = /^data:image\/(?:svg\+xml|png|jpeg|webp|gif)(?:;charset=[^;,]+)?(?:;base64)?,/i;
 
-/** 封面：经本地协议加载或解码（离线示例的静态 data:image 内联图直接透传）。 */
-export const cover = (url?: string, _w = 480) =>
-  !url ? "" : SAFE_INLINE_IMAGE.test(url) ? url : `${LOCAL}/img?u=${encodeURIComponent(url)}`;
+/** 封面：经本地协议加载或解码（离线示例的静态 data:image 内联图直接透传）；可选附带源 ID 供跨源收藏应用对应解密与防盗链策略。 */
+export const cover = (url?: string, _w = 480, sourceId?: string | null) => {
+  if (!url) return "";
+  if (SAFE_INLINE_IMAGE.test(url)) return url;
+  const sid = typeof sourceId === "string" ? sourceId.trim() : "";
+  return `${LOCAL}/img?u=${encodeURIComponent(url)}${sid ? `&sid=${encodeURIComponent(sid)}` : ""}`;
+};
 
 /** 按优先顺序生成去重后的封面候选 URL 列表，主地址失败时依次尝试备选地址。 */
-export function coverCandidates(src?: string, fallbacks?: readonly string[], raw = false): string[] {
+export function coverCandidates(src?: string, fallbacks?: readonly string[], raw = false, sourceId?: string | null): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of [src, ...(fallbacks ?? [])]) {
     const trimmed = typeof item === "string" ? item.trim() : "";
     if (!trimmed) continue;
-    const resolved = raw ? trimmed : cover(trimmed);
+    const resolved = raw ? trimmed : cover(trimmed, 480, sourceId);
     if (resolved && !seen.has(resolved)) {
       seen.add(resolved);
       out.push(resolved);
@@ -509,6 +513,12 @@ export const api = {
     call<void>("source_clear_all_cookies"),
   sourceVerifySite: (id: string) =>
     call<SourceSiteVerifyResult>("source_verify_site", { id }),
+  sourceSessions: (): Promise<Record<string, SourceSessionSummary>> =>
+    invoke<Record<string, SourceSessionSummary>>("source_sessions").catch(() => ({})),
+  sourceVideoDetail: (sourceId: string, id: number): Promise<Detail> =>
+    invoke<Detail>("source_video_detail", { sourceId, id }),
+  sourcePostDetail: (sourceId: string, id: number): Promise<Post> =>
+    invoke<Post>("source_post_detail", { sourceId, id }),
   browserVerifyFocus: () => invoke<void>("browser_verify_focus"),
   browserVerifyCancel: () => invoke<void>("browser_verify_cancel"),
   browserVerifyConfirm: () => invoke<boolean>("browser_verify_confirm"),
@@ -1321,6 +1331,11 @@ export type I18nDownloadProgress = {
   downloaded: number;
   total: number | null;
   percent: number | null;
+};
+
+export type SourceSessionSummary = {
+  userId: number;
+  origin: string;
 };
 
 /** `https://a.b/c` → `a.b`（线路展示用） */

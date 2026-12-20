@@ -1380,12 +1380,35 @@ fn image_target_allowed(target: &url::Url, allowed_origins: &[String]) -> bool {
         .any(|entry| crate::source::manifest::origin_entry_matches(target, entry))
 }
 
+pub(crate) fn extract_query_sid(query: &str) -> Option<String> {
+    for kv in query.split('&') {
+        if let Some(raw) = kv.strip_prefix("sid=") {
+            let decoded = percent_encoding::percent_decode_str(raw).decode_utf8_lossy();
+            let trimmed = decoded.trim();
+            if !trimmed.is_empty() && trimmed.len() <= 128 {
+                return Some(trimmed.to_string());
+            }
+            return None;
+        }
+    }
+    None
+}
+
 pub(crate) fn resolve_image_headers(
+    base_origin: &str,
+    url: &str,
+    target: Option<&url::Url>,
+) -> ResolvedMediaHeaders {
+    resolve_image_headers_with_policy(base_origin, url, target, crate::source::active_image_headers())
+}
+
+fn resolve_image_headers_with_policy(
     base_origin: &str,
     _url: &str,
     target: Option<&url::Url>,
+    policy: Option<crate::source::manifest::ImageHeadersPolicy>,
 ) -> ResolvedMediaHeaders {
-    if let Some(policy) = crate::source::active_image_headers() {
+    if let Some(policy) = policy {
         if target.is_some_and(|t| image_target_allowed(t, &policy.allowed_origins)) {
             let allowed = Some(Arc::new(policy.allowed_origins));
             if policy.referer.is_some() {
@@ -1814,10 +1837,76 @@ pub(crate) async fn get_with_fallback_for_range(
     range: Option<&str>,
     if_range: Option<&str>,
 ) -> Result<reqwest::Response, String> {
-    let base_origin = crate::net::base();
+    get_with_fallback_inner(
+        url,
+        resource,
+        attempt,
+        timeout,
+        deadline,
+        public_dns,
+        is_image,
+        identity_encoding,
+        range,
+        if_range,
+        None,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn get_image_with_fallback_for_source(
+    url: &str,
+    resource: &str,
+    attempt: u32,
+    timeout: Duration,
+    deadline: Instant,
+    public_dns: bool,
+    base_origin: &str,
+    image_policy: Option<crate::source::manifest::ImageHeadersPolicy>,
+) -> Result<reqwest::Response, String> {
+    get_with_fallback_inner(
+        url,
+        resource,
+        attempt,
+        timeout,
+        deadline,
+        public_dns,
+        true,
+        true,
+        None,
+        None,
+        Some(base_origin),
+        Some(image_policy),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn get_with_fallback_inner(
+    url: &str,
+    resource: &str,
+    attempt: u32,
+    timeout: Duration,
+    deadline: Instant,
+    public_dns: bool,
+    is_image: bool,
+    identity_encoding: bool,
+    range: Option<&str>,
+    if_range: Option<&str>,
+    base_origin_override: Option<&str>,
+    image_policy_override: Option<Option<crate::source::manifest::ImageHeadersPolicy>>,
+) -> Result<reqwest::Response, String> {
+    let base_origin = match base_origin_override {
+        Some(origin) => origin.to_string(),
+        None => crate::net::base(),
+    };
     let initial_target = url::Url::parse(url).ok();
     let mut resolved = if is_image {
-        resolve_image_headers(&base_origin, url, initial_target.as_ref())
+        match image_policy_override {
+            Some(policy) => resolve_image_headers_with_policy(&base_origin, url, initial_target.as_ref(), policy),
+            None => resolve_image_headers(&base_origin, url, initial_target.as_ref()),
+        }
     } else {
         resolve_media_headers(&base_origin, url, initial_target.as_ref())
     };

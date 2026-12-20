@@ -51,9 +51,9 @@ function ScoreBadge({ score }: { score: number }) {
   </span> : null;
 }
 
-export const MediaCard = memo(function MediaCard({ title, cover, coverFallbacks, subtitle, badge, badgeTone = "default", cornerBadges, episode, progress, progressLabel, score, priority = false, fetchPriority, itemId, onOpen, onOpenId, blockedReason, onLongPress, onLongPressId, selectionMode = false, selected = false, coverRole = "video" }: {
-  title: string; cover: string; coverFallbacks?: readonly string[]; subtitle?: string; badge?: string; badgeTone?: "default" | "update"; cornerBadges?: readonly CornerBadge[]; episode?: string; progress?: string; progressLabel?: string; score?: number; priority?: boolean; fetchPriority?: "high" | "low" | "auto"; itemId?: number; onOpen?: () => void; onOpenId?: (id: number) => void; blockedReason?: string | null;
-  onLongPress?: () => void; onLongPressId?: (id: number) => void; selectionMode?: boolean; selected?: boolean; coverRole?: CoverRole;
+export const MediaCard = memo(function MediaCard({ title, cover, coverFallbacks, coverSourceId, sourceTag, subtitle, badge, badgeTone = "default", cornerBadges, episode, progress, progressLabel, score, priority = false, fetchPriority, itemId, itemKey, onOpen, onOpenId, onOpenKey, blockedReason, onLongPress, onLongPressId, onLongPressKey, selectionMode = false, selected = false, coverRole = "video" }: {
+  title: string; cover: string; coverFallbacks?: readonly string[]; coverSourceId?: string | null; sourceTag?: string; subtitle?: string; badge?: string; badgeTone?: "default" | "update"; cornerBadges?: readonly CornerBadge[]; episode?: string; progress?: string; progressLabel?: string; score?: number; priority?: boolean; fetchPriority?: "high" | "low" | "auto"; itemId?: number; itemKey?: string; onOpen?: () => void; onOpenId?: (id: number) => void; onOpenKey?: (key: string) => void; blockedReason?: string | null;
+  onLongPress?: () => void; onLongPressId?: (id: number) => void; onLongPressKey?: (key: string) => void; selectionMode?: boolean; selected?: boolean; coverRole?: CoverRole;
 }) {
   useLocale();
   const pressTimer = useRef<number | undefined>(undefined);
@@ -67,14 +67,16 @@ export const MediaCard = memo(function MediaCard({ title, cover, coverFallbacks,
   useEffect(() => clearPress, []);
   const open = () => {
     if (suppressClick.current) { suppressClick.current = false; return; }
-    if (onOpenId && itemId !== undefined) onOpenId(itemId);
+    if (onOpenKey && itemKey !== undefined) onOpenKey(itemKey);
+    else if (onOpenId && itemId !== undefined) onOpenId(itemId);
     else onOpen?.();
   };
-  const hasLongPress = Boolean(onLongPress || (onLongPressId && itemId !== undefined));
+  const hasLongPress = Boolean(onLongPress || (onLongPressKey && itemKey !== undefined) || (onLongPressId && itemId !== undefined));
   const triggerLongPress = () => {
     suppressClick.current = true;
     clearPress();
-    if (onLongPressId && itemId !== undefined) onLongPressId(itemId);
+    if (onLongPressKey && itemKey !== undefined) onLongPressKey(itemKey);
+    else if (onLongPressId && itemId !== undefined) onLongPressId(itemId);
     else onLongPress?.();
   };
   const releaseSuppressClick = () => { window.setTimeout(() => { suppressClick.current = false; }, 0); };
@@ -110,14 +112,19 @@ export const MediaCard = memo(function MediaCard({ title, cover, coverFallbacks,
       {selection}
     </span>
     <span className="ios-poster-title">{tr("shared.blockedContent")}</span>
-    {progress && <span className="ios-poster-subtitle">{progress}</span>}
+    {sourceTag ? (
+      <span className="ios-poster-meta">
+        <span className="ios-poster-source" title={sourceTag}>{sourceTag}</span>
+        {progress && <span className="ios-poster-subtitle">{progress}</span>}
+      </span>
+    ) : progress && <span className="ios-poster-subtitle">{progress}</span>}
   </Button>;
   const hasScore = !selectionMode && typeof score === "number" && Number.isFinite(score) && score > 0;
   const hasCornerBadges = Boolean(cornerBadges && cornerBadges.length > 0);
   const hasBottomMeta = Boolean(episode || progress);
   return <Button onClick={open} className={className} aria-label={ariaLabel} aria-pressed={selectionMode ? selected : undefined} {...pressProps}>
     <span className={`ios-poster-art${badge || hasCornerBadges ? " has-poster-badge" : ""}${hasScore ? " has-score-badge" : ""}${selectionMode ? " has-selection-badge" : ""}`}>
-      <Img src={cover} fallbacks={coverFallbacks} alt="" eager={priority} fetchPriority={fetchPriority} adaptive coverRole={coverRole} />
+      <Img src={cover} fallbacks={coverFallbacks} sourceId={coverSourceId} alt="" eager={priority} fetchPriority={fetchPriority} adaptive coverRole={coverRole} />
       {hasCornerBadges ? (
         <span className="ios-poster-badges">
           {cornerBadges!.map((item) => (
@@ -142,7 +149,12 @@ export const MediaCard = memo(function MediaCard({ title, cover, coverFallbacks,
       {selection}
     </span>
     <span className="ios-poster-title">{title}</span>
-    {subtitle && <span className="ios-poster-subtitle">{subtitle}</span>}
+    {sourceTag ? (
+      <span className="ios-poster-meta">
+        <span className="ios-poster-source" title={sourceTag}>{sourceTag}</span>
+        {subtitle && <span className="ios-poster-subtitle">{subtitle}</span>}
+      </span>
+    ) : subtitle && <span className="ios-poster-subtitle">{subtitle}</span>}
   </Button>;
 });
 

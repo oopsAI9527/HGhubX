@@ -5,6 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api, cover, fmt, isMobile } from "../../shared/api/api";
 import type { Post, PostCategory } from "../../shared/api/types";
 import { ACTION_TOAST_SLOT, useAccount, useAccountScope, useNavigationActions, usePlaybackAudio, usePreferences, useSourceState, useToast } from "../../shared/model/store";
+import { upsertFavoriteSnapshotEntry } from "../../shared/model/favoriteDetailCache";
 import { copyText } from "../../shared/lib/clipboard";
 import { Empty, Img, PosterGridSkeleton, Sheet } from "../../shared/ui/ui";
 import { ErrorRecoveryActions } from "../../shared/ui/ErrorRecoveryActions";
@@ -204,7 +205,7 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
   const { strictSecurity, ambientGlow, balanceVolume, enhanceMode, enhanceStrength, backgroundPlay, autoPip } = usePreferences();
   const { lineEpoch, activeSource, capabilities } = useSourceState();
   const sourceOrganization = useSourceOrganization();
-  const { accountScope, isLiked, isFav, setLiked, setCollected, actionPending } = useAccount();
+  const { accountScope, user, isLiked, isFav, setLiked, setCollected, actionPending } = useAccount();
   const preferDirect = Boolean(capabilities.playback.mp4 && !capabilities.playback.hls);
   const pictureEnhancement = useMemo(
     () => ({ enabled: enhanceMode === "detail", strength: enhanceStrength }),
@@ -491,8 +492,17 @@ export function PostDetail({ id, onBack, active = true }: { id: number; onBack: 
                       <span>{likeCount > 0 ? fmt(likeCount) : tr("posts.like")}</span>
                     </Button>
                     <Button aria-pressed={fav} disabled={favBusy} onClick={() => {
-                      void setCollected("post", id, !fav)
-                        .then(() => toast(!fav ? tr("feed.savedToFavorites") : tr("common.removedFromFavorites"), !fav ? "star" : "info", ACTION_TOAST_SLOT))
+                      const nextOn = !fav;
+                      void setCollected("post", id, nextOn)
+                        .then(() => {
+                          if (nextOn) {
+                            upsertFavoriteSnapshotEntry(
+                              { sourceId: activeSource?.id, userId: user?.id ?? null },
+                              { post: currentPost },
+                            );
+                          }
+                          toast(nextOn ? tr("feed.savedToFavorites") : tr("common.removedFromFavorites"), nextOn ? "star" : "info", ACTION_TOAST_SLOT);
+                        })
                         .catch(e => toast(e instanceof Error ? e.message : tr("account.actionFailed"), "info", ACTION_TOAST_SLOT));
                     }} className="ios-filter-pill ios-post-action pressable">
                       {fav ? <IStarF size={15} className="text-amber" /> : <IStar size={15} />}

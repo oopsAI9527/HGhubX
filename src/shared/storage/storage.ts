@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   sourceOrganization: "hghubx_source_organization_v1",
   sourceChecks: "hghubx_source_checks_v1",
   favoriteDetails: "hghubx_favorite_details_v1",
+  favoriteOrder: "hghubx_favorite_order_v1",
   updateDismissed: UPDATE_DISMISSED_KEY,
   localeBarDismissed: "hghubx_locale_bar_dismissed_v1",
   lanBgSync: "hghubx_lan_bg_sync_v1",
@@ -352,4 +353,79 @@ export function clearHomePagesForSource(sourceId: string): void {
   } catch {
     /* 存储受限或内容损坏时保持原值 */
   }
+}
+
+const MAX_FAVORITE_ORDER_ENTRIES = 2000;
+
+export function favoriteOrderKey(sourceId: string, kind: "video" | "post", id: number): string {
+  return `${encodeURIComponent(sourceId.trim())}:${kind}:${id}`;
+}
+
+function readFavoriteOrderRecord(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.favoriteOrder);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as { version?: unknown; byKey?: unknown } | null;
+    if (!parsed || parsed.version !== 1 || !parsed.byKey || typeof parsed.byKey !== "object" || Array.isArray(parsed.byKey)) {
+      return {};
+    }
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed.byKey as Record<string, unknown>)) {
+      if (k && typeof v === "number" && Number.isFinite(v) && v > 0) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeFavoriteOrderRecord(byKey: Record<string, number>): void {
+  try {
+    const entries = Object.entries(byKey);
+    if (entries.length === 0) {
+      localStorage.removeItem(STORAGE_KEYS.favoriteOrder);
+      return;
+    }
+    let next = byKey;
+    if (entries.length > MAX_FAVORITE_ORDER_ENTRIES) {
+      entries.sort((a, b) => b[1] - a[1]);
+      next = Object.fromEntries(entries.slice(0, MAX_FAVORITE_ORDER_ENTRIES));
+    }
+    localStorage.setItem(STORAGE_KEYS.favoriteOrder, JSON.stringify({ version: 1, byKey: next }));
+  } catch {
+    /* 存储受限时保留原有排序，不阻断收藏操作 */
+  }
+}
+
+export function readFavoriteOrderMap(): Readonly<Record<string, number>> {
+  return readFavoriteOrderRecord();
+}
+
+export function recordFavoriteAdded(
+  sourceId: string | null | undefined,
+  kind: "video" | "post",
+  id: number,
+  at: number = Date.now(),
+): void {
+  const sid = typeof sourceId === "string" ? sourceId.trim() : "";
+  if (!sid || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(at) || at <= 0) return;
+  const byKey = readFavoriteOrderRecord();
+  byKey[favoriteOrderKey(sid, kind, id)] = at;
+  writeFavoriteOrderRecord(byKey);
+}
+
+export function removeFavoriteOrderEntry(
+  sourceId: string | null | undefined,
+  kind: "video" | "post",
+  id: number,
+): void {
+  const sid = typeof sourceId === "string" ? sourceId.trim() : "";
+  if (!sid || !Number.isSafeInteger(id) || id <= 0) return;
+  const byKey = readFavoriteOrderRecord();
+  const key = favoriteOrderKey(sid, kind, id);
+  if (!(key in byKey)) return;
+  delete byKey[key];
+  writeFavoriteOrderRecord(byKey);
 }
