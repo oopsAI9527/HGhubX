@@ -2,7 +2,7 @@ import { Button, Input } from "../../shared/ui/ios/controls";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fmtTime } from "../../shared/api/api";
 import { useSeekInput } from "./useSeekInput";
-import { ICheck, ICompress, IExpand, IGlobe, ILockF, INext, IPauseF, IPlayF, IPortraitDock, IPortraitDockExit, IRefresh, ITheater, IVertSwap, IVol, IVolMute } from "../../shared/ui/icons";
+import { ICheck, ICompress, IExpand, IGlobe, ILockF, INext, IPauseF, IPip, IPlayF, IPortraitDock, IPortraitDockExit, IRefresh, ITheater, IVertSwap, IVol, IVolMute } from "../../shared/ui/icons";
 import type { PlaybackClock } from "./playbackClock";
 import { PLAYBACK_RATES } from "./playbackRates";
 import { registerOverlayBack } from "../../shared/lib/back";
@@ -35,6 +35,8 @@ type Props = {
   portraitDockVisible?: boolean;
   portraitDocked?: boolean;
   portraitDockBusy?: boolean;
+  pipVisible?: boolean;
+  pipActive?: boolean;
   hasDock?: boolean;
   dockInset?: number;
   visible?: boolean;
@@ -61,6 +63,7 @@ type Props = {
   onLock: () => void;
   onTheater?: () => void;
   onPortraitDock?: () => void;
+  onTogglePip?: () => void;
   onFullscreen: () => void;
   onNext?: () => void;
   onReplay?: () => void;
@@ -194,10 +197,10 @@ function DesktopTimecode({ clock, previewStore, duration, active }: {
 
 export default function PlayerControls({
   paused, clock, duration, buffered = 0, rate, muted, volume, theater = false, fullscreen = false,
-  portraitDockVisible = false, portraitDocked = false, portraitDockBusy = false, hasDock = false, dockInset = 0,
+  portraitDockVisible = false, portraitDocked = false, portraitDockBusy = false, pipVisible = false, pipActive = false, hasDock = false, dockInset = 0,
   visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = tr("feed.next"), swipeEp = false, preferHevc = false,
   qualityOptions, activeQuality = null, qualityMode, qualityPillLabel, onSelectQuality, quickLines, onMenuOpenChange,
-  onToggle, onSeek, onSeekInteraction, onScrubbingChange, onRate, onMute, onVolume, onLock, onTheater, onPortraitDock, onFullscreen,
+  onToggle, onSeek, onSeekInteraction, onScrubbingChange, onRate, onMute, onVolume, onLock, onTheater, onPortraitDock, onTogglePip, onFullscreen,
   onNext, onReplay, onToggleSwipe, onToggleQuality, onOpenLines, onOpenShortcuts,
 }: Props) {
   const [openMenu, setOpenMenu] = useState<"speed" | "quality" | "line" | null>(null);
@@ -464,6 +467,18 @@ export default function PlayerControls({
             onClick={onPortraitDock}
           >
             {portraitDocked ? <IPortraitDockExit size={19} strokeWidth={1.65} /> : <IPortraitDock size={19} strokeWidth={1.65} />}
+          </Button>
+        )}
+        {pipVisible && onTogglePip && (
+          <Button
+            className={`player-control player-pip-btn ${pipActive ? "is-on" : ""}`}
+            aria-label={pipActive ? tr("player.exitPip") : tr("player.pip")}
+            aria-pressed={pipActive}
+            aria-keyshortcuts="P"
+            data-tooltip={pipActive ? tr("player.exitPipShortcut") : tr("player.pipShortcut")}
+            onClick={onTogglePip}
+          >
+            <IPip size={18} strokeWidth={1.7} />
           </Button>
         )}
         <Button className="player-control player-fullscreen-btn" aria-label={fullscreen ? tr("feed.exitFullscreen") : tr("common.fullscreen")} data-tooltip={fullscreen ? tr("player.exitFullscreenEsc") : tr("player.fullscreenF")} onClick={onFullscreen}>

@@ -1,0 +1,241 @@
+@layer components {
+/* Desktop Mini Floating PiP Window (Windows / macOS / Linux):
+   Mirror html.native-pip containing-block resets so [data-hg-mini-pip-target="1"]
+   fills the compact frameless window cleanly while keeping ResizeHandles and the
+   hover overlay reachable above the video surface. */
+html.desktop-mini-pip,
+html.desktop-mini-pip body {
+  background: #000 !important;
+  overflow: hidden !important;
+}
+html.desktop-mini-pip .ios-page,
+html.desktop-mini-pip .win-root,
+html.desktop-mini-pip .win-main,
+html.desktop-mini-pip .win-main > div > div:not(.ios-layer-hidden),
+html.desktop-mini-pip .player-root,
+html.desktop-mini-pip .player-surface,
+html.desktop-mini-pip .fs-immersive,
+html.desktop-mini-pip .fs-landscape,
+html.desktop-mini-pip .feed-left-stage,
+html.desktop-mini-pip .feed-left-stage > section,
+html.desktop-mini-pip [data-playback-surface],
+html.desktop-mini-pip [data-playback-surface] > div,
+html.desktop-mini-pip [data-tab-pane],
+html.desktop-mini-pip .a-page-in,
+html.desktop-mini-pip .win-page-in,
+html.desktop-mini-pip .post-detail-scroll,
+html.desktop-mini-pip .post-detail-media,
+html.desktop-mini-pip .post-player-slot,
+html.desktop-mini-pip .inline-player-host,
+html.desktop-mini-pip .post-player,
+html.desktop-mini-pip .post-player > div {
+  transform: none !important;
+  filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  perspective: none !important;
+  contain: none !important;
+  container-type: normal !important;
+  clip-path: none !important;
+  will-change: auto !important;
+  animation: none !important;
+  transition: none !important;
+  isolation: auto !important;
+  z-index: auto !important;
+}
+html.desktop-mini-pip .win-titlebar,
+html.desktop-mini-pip .win-sidebar,
+html.desktop-mini-pip .ios-overlay,
+html.desktop-mini-pip .ios-toast-host,
+html.desktop-mini-pip .hg-upd-prompt,
+html.desktop-mini-pip .lan-handoff-banner-host,
+html.desktop-mini-pip .oled-dim-curtain,
+html.desktop-mini-pip .qlb-root,
+html.desktop-mini-pip .qlb-pill-group,
+html.desktop-mini-pip .desktop-controls,
+html.desktop-mini-pip .desktop-feed-bottom-scrim,
+html.desktop-mini-pip .desktop-video-meta,
+html.desktop-mini-pip .desktop-social,
+html.desktop-mini-pip .desktop-browse,
+html.desktop-mini-pip .desktop-browse-inline,
+html.desktop-mini-pip .desktop-context-header,
+html.desktop-mini-pip .desktop-dock-panel,
+html.desktop-mini-pip .player-inline-controls,
+html.desktop-mini-pip [data-playback-lock-shield],
+html.desktop-mini-pip .hg-ambient-glow,
+html.desktop-mini-pip .hg-super-resolution,
+html.desktop-mini-pip [role="dialog"],
+html.desktop-mini-pip [role="alert"],
+html.desktop-mini-pip [role="status"],
+html.desktop-mini-pip [role="progressbar"] {
+  display: none !important;
+}
+html.desktop-mini-pip [data-hg-mini-pip-target="1"] {
+  position: fixed !important;
+  top: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  z-index: 2147483640 !important;
+  background: #000 !important;
+  overflow: hidden !important;
+  border-radius: 0 !important;
+  transform: none !important;
+}
+html.desktop-mini-pip [data-hg-mini-pip-target="1"] > video {
+  position: relative !important;
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+  background: #000 !important;
+  border-radius: 0 !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+html.desktop-mini-pip .win-resize-layer {
+  z-index: 2147483646 !important;
+}
+
+.desktop-mini-pip-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2147483645;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity .18s ease;
+  color: #fff;
+}
+.desktop-mini-pip-overlay:hover,
+.desktop-mini-pip-overlay:focus-within,
+.desktop-mini-pip-overlay[data-paused="true"],
+.desktop-mini-pip-overlay[data-scrubbing="true"] {
+  opacity: 1;
+}
+.desktop-mini-pip-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 8px 10px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .74), rgba(0, 0, 0, 0));
+  cursor: move;
+}
+.desktop-mini-pip-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .75);
+  pointer-events: none;
+}
+.desktop-mini-pip-drag {
+  flex: 1;
+  min-height: 0;
+  cursor: grab;
+}
+.desktop-mini-pip-drag:active {
+  cursor: grabbing;
+}
+.desktop-mini-pip-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 8px 6px;
+  background: linear-gradient(to top, rgba(0, 0, 0, .82), rgba(0, 0, 0, 0));
+}
+.desktop-mini-pip-progress {
+  position: relative;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+.desktop-mini-pip-track {
+  position: relative;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .28);
+  overflow: hidden;
+  transition: height .12s ease;
+}
+.desktop-mini-pip-progress:hover .desktop-mini-pip-track,
+.desktop-mini-pip-overlay[data-scrubbing="true"] .desktop-mini-pip-track {
+  height: 5px;
+}
+.desktop-mini-pip-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  background: var(--dyn-video-accent, #fff);
+  transform-origin: left center;
+}
+.desktop-mini-pip-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+}
+.desktop-mini-pip-btn.ios-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px !important;
+  min-inline-size: 28px !important;
+  min-height: 28px !important;
+  min-block-size: 28px !important;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, .52);
+  color: rgba(255, 255, 255, .94);
+  box-shadow: none;
+  cursor: pointer;
+}
+.desktop-mini-pip-btn.ios-button:hover {
+  background: rgba(255, 255, 255, .2);
+}
+.desktop-mini-pip-btn.ios-button.is-on {
+  background: rgba(255, 255, 255, .92);
+  color: #161616;
+}
+.desktop-mini-pip-btn.ios-button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.desktop-mini-pip-time {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, .86);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .75);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-mini-pip-overlay,
+  .desktop-mini-pip-track {
+    transition: none;
+  }
+}
+}

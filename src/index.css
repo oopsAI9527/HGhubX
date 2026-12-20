@@ -6,6 +6,7 @@
 @source "../index.html";
 @import "./styles/ios.css";
 @import "./styles/viewport-layout.css";
+@import "./styles/desktop-mini-pip.css";
 
 /* ===================================================================
    应用语义色映射：颜色与控件样式由 ios.css 统一维护

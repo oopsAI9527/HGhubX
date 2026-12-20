@@ -22,6 +22,7 @@ export const PLAYBACK_BUTTONS = [
   { id: "fullscreen", label: N_("common.fullscreen"), hint: N_("shared.portraitAndFullscreenDockStill") },
   { id: "rate", label: N_("common.speed"), hint: N_("shared.fullscreenBarHoldVideoOrOpen") },
   { id: "lockControls", label: N_("feed.lockScreen"), hint: N_("shared.fullscreenTopRightAndCleanView") },
+  { id: "pip", label: N_("player.pip"), hint: N_("shared.fullscreenTopRightStillAvailableInMore") },
   { id: "settings", label: N_("common.more"), hint: N_("shared.alwaysKeptVisibleSoHiddenControls"), alwaysVisible: true },
 ] as const;
 
@@ -36,6 +37,7 @@ export const MINIMAL_HIDDEN_PLAYBACK_BUTTONS: readonly PlaybackButton[] = [
   "swipeEpisode",
   "rate",
   "lockControls",
+  "pip",
 ];
 
 const playbackButtonIds = new Set<string>(PLAYBACK_BUTTONS.map(({ id }) => id));

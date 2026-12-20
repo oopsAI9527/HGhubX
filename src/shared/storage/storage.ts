@@ -23,6 +23,7 @@ export const STORAGE_KEYS = {
   dynamicColorCache: "hghubx_dynamic_color_cache_v1",
   backgroundPlay: "hghubx_bg_play_v1",
   autoPip: "hghubx_auto_pip_v1",
+  miniPip: "hghubx_mini_pip_v1",
   sourceCoverAspect: "hghubx_source_cover_aspect_v1",
   portraitDock: "hghubx_portrait_dock",
 } as const;
@@ -322,6 +323,66 @@ export function writePortraitDockPref(pref: PortraitDockPref): void {
     : (side === "left" ? 0 : 1);
   try {
     localStorage.setItem(STORAGE_KEYS.portraitDock, JSON.stringify({ side, xRatio }));
+  } catch {
+    /* 隐私模式或存储受限时保持内存态生效 */
+  }
+}
+
+export type DesktopMiniPipPref = {
+  xRatio: number;
+  yRatio: number;
+  landscapeWidth?: number;
+  landscapeHeight?: number;
+  portraitWidth?: number;
+  portraitHeight?: number;
+};
+
+function sanitizePositiveDim(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 150 && value <= 4096
+    ? Math.round(value)
+    : undefined;
+}
+
+/** 读取桌面三端迷你悬浮小窗的位置与尺寸偏好；无记录或异常时返回 null。 */
+export function readDesktopMiniPipPref(): DesktopMiniPipPref | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.miniPip);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const xRatio = typeof record.xRatio === "number" && Number.isFinite(record.xRatio)
+      ? Math.max(0, Math.min(1, record.xRatio))
+      : 1;
+    const yRatio = typeof record.yRatio === "number" && Number.isFinite(record.yRatio)
+      ? Math.max(0, Math.min(1, record.yRatio))
+      : 1;
+    return {
+      xRatio,
+      yRatio,
+      landscapeWidth: sanitizePositiveDim(record.landscapeWidth),
+      landscapeHeight: sanitizePositiveDim(record.landscapeHeight),
+      portraitWidth: sanitizePositiveDim(record.portraitWidth),
+      portraitHeight: sanitizePositiveDim(record.portraitHeight),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 写入桌面三端迷你悬浮小窗的位置与尺寸偏好；存储异常时静默忽略。 */
+export function writeDesktopMiniPipPref(pref: DesktopMiniPipPref): void {
+  const safeRatio = (v: number) => (Number.isFinite(v) ? Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000 : 1);
+  const payload: DesktopMiniPipPref = {
+    xRatio: safeRatio(pref.xRatio),
+    yRatio: safeRatio(pref.yRatio),
+    landscapeWidth: sanitizePositiveDim(pref.landscapeWidth),
+    landscapeHeight: sanitizePositiveDim(pref.landscapeHeight),
+    portraitWidth: sanitizePositiveDim(pref.portraitWidth),
+    portraitHeight: sanitizePositiveDim(pref.portraitHeight),
+  };
+  try {
+    localStorage.setItem(STORAGE_KEYS.miniPip, JSON.stringify(payload));
   } catch {
     /* 隐私模式或存储受限时保持内存态生效 */
   }

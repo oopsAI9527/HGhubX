@@ -13,10 +13,24 @@ export { mediaErrorMessage } from "./mediaErrors";
 export { connectNativeMedia, isDirectMediaUrl, playbackSource } from "./mediaTransport";
 export { BufferingIndicator, formatNetSpeed, useMediaSpeed } from "./BufferingIndicator";
 export { useInlinePlayerFullscreen } from "./useInlinePlayerFullscreen";
-export { isBackgroundSessionActive, requestAndroidNotificationPermission, useMediaSession } from "./mediaSession";
-export type { MediaSessionActionType, NativeMediaActionDetail, UseMediaSessionOptions } from "./mediaSession";
-export { enterNativePip, isNativePipActive, isNativePipSupported, isNativePipVideo, subscribeNativePip } from "./nativePip";
+export {
+  getActivePlaybackControlsSnapshot,
+  isBackgroundSessionActive,
+  requestAndroidNotificationPermission,
+  subscribeActivePlaybackControls,
+  triggerActivePlaybackNext,
+  triggerActivePlaybackPrev,
+  triggerActivePlaybackSeek,
+  triggerActivePlaybackToggle,
+  triggerActivePlaybackToggleMute,
+  useMediaSession,
+} from "./mediaSession";
+export type { ActivePlaybackControlsSnapshot, MediaSessionActionType, NativeMediaActionDetail, UseMediaSessionOptions } from "./mediaSession";
+export { enterNativePip, getActivePipTargetVideo, isNativePipActive, isNativePipSupported, isNativePipVideo, subscribeNativePip } from "./nativePip";
 export type { NativePipEventDetail } from "./nativePip";
+export { isAnyPipActive, isManualPipSupported, subscribeAnyPip, toggleUniversalPip } from "./pip";
+export type { TogglePipOptions } from "./pip";
+export { bindVideoWebPipEvents, isAnyWebPipActive, isVideoInWebPip, isWebPipSupported, subscribeWebPip, toggleWebPip } from "./webPip";
 export { usePlaybackActivity } from "./usePlaybackActivity";
 export { useProxyPlaybackRecovery } from "./useProxyPlaybackRecovery";
 export { useSeekInput } from "./useSeekInput";

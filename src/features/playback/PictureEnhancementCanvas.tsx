@@ -1,7 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { isMobile } from "../../shared/api/api";
 import type { EnhanceStrength } from "../../shared/model/store";
-import { isNativePipActive, subscribeNativePip } from "./nativePip";
+import { isAnyPipActive, subscribeAnyPip } from "./pip";
 import "../../styles/super-resolution.css";
 
 type GL = WebGLRenderingContext | WebGL2RenderingContext;
@@ -293,7 +293,7 @@ export default function PictureEnhancementCanvas({ videoRef, fit, strength, acti
         height: Math.max(1, Math.round(h * scale)),
       };
     };
-    const isPausedByHost = () => !options.current.active || document.hidden || isNativePipActive();
+    const isPausedByHost = () => !options.current.active || document.hidden || isAnyPipActive(video);
     const canRun = () =>
       !stopped && !isPausedByHost() && !video.paused && !video.ended && !video.seeking
       && video.readyState >= 3 && video.videoWidth > 0 && video.videoHeight > 0 && !isZeroSized();
@@ -755,7 +755,7 @@ export default function PictureEnhancementCanvas({ videoRef, fit, strength, acti
     video.addEventListener("loadeddata", onMediaReady);
     video.addEventListener("resize", onVideoResize);
     document.addEventListener("visibilitychange", onVisibilityChange);
-    unsubNativePip = subscribeNativePip(onVisibilityChange);
+    unsubNativePip = subscribeAnyPip(onVisibilityChange);
     syncHostActivityRef.current = onVisibilityChange;
     listenersAttached = true;
     syncTimers();

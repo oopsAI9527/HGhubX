@@ -12,6 +12,14 @@ import {
   usePortraitDock,
 } from "../shared/model/portraitDock";
 import {
+  exitDesktopMiniPip,
+  getDesktopMiniPipSnapshot,
+  isDesktopMiniPipActive,
+  isDesktopMiniPipSupported,
+  resetDesktopMiniPipOnStartup,
+  useDesktopMiniPip,
+} from "../shared/model/desktopMiniPip";
+import {
   closeQuickOverlay,
   notifySiteAccessResolved,
   openSourceSwitcher as requestOpenSourceSwitcher,
@@ -54,6 +62,7 @@ import { tracePlayback } from "../shared/diagnostics/playbackDiagnostics";
 import { IGrid, IGridF, IHome, IHomeF, ISearch, ISearchF, IUser, IUserF } from "../shared/ui/icons";
 import { useAndroidMd3Enabled } from "../shared/lib/dynamicColor";
 import { isNativePipActive, subscribeNativePip } from "../features/playback/nativePip";
+import { isVideoInWebPip, subscribeWebPip } from "../features/playback/webPip";
 import AppUpdateDot from "../shared/ui/AppUpdateDot";
 import { useAppUpdate, useAppUpdateDialog, useAppUpdatePromptVisible } from "../shared/model/appUpdater";
 import { formatUserError } from "../shared/api/errorFormat";
@@ -66,6 +75,7 @@ import { useViewportLayout, useViewportRootSync, type DuoBarEdge } from "../shar
 const loadDesktopChrome = () => import("./shell/DesktopChrome");
 const DesktopTitleBar = lazy(() => loadDesktopChrome().then(module => ({ default: module.DesktopTitleBar })));
 const DesktopRail = lazy(() => loadDesktopChrome().then(module => ({ default: module.DesktopRail })));
+const DesktopMiniPipOverlay = lazy(() => import("./shell/DesktopMiniPipOverlay"));
 const ResizeHandles = lazy(() => import("./shell/ResizeHandles"));
 const QuickLanguageBar = lazy(() => import("../shared/ui/QuickLanguageBar"));
 const LazyAppUpdatePrompt = lazy(() => import("../features/settings/AppUpdatePrompt"));
@@ -632,15 +642,24 @@ function LayerBox({
         scrollOffsetsRef.current.set(target, target.scrollTop);
       }
     };
+    let activeWkVideo: HTMLVideoElement | null = null;
     const syncPip = () => {
       const pip = document.pictureInPictureElement;
-      setHasPip(!!pip && root.contains(pip));
+      const inStandard = !!pip && root.contains(pip);
+      const inWebkit = !!activeWkVideo && isVideoInWebPip(activeWkVideo) && root.contains(activeWkVideo);
+      setHasPip(inStandard || inWebkit);
     };
+    const unsubWebPip = subscribeWebPip((video, active) => {
+      if (active && video) activeWkVideo = video;
+      else if (!active && activeWkVideo === video) activeWkVideo = null;
+      syncPip();
+    });
     root.addEventListener("scroll", onScroll, { capture: true, passive: true });
     root.addEventListener("enterpictureinpicture", syncPip, true);
     root.addEventListener("leavepictureinpicture", syncPip, true);
     syncPip();
     return () => {
+      unsubWebPip();
       root.removeEventListener("scroll", onScroll, true);
       root.removeEventListener("enterpictureinpicture", syncPip, true);
       root.removeEventListener("leavepictureinpicture", syncPip, true);
@@ -1248,6 +1267,29 @@ const DesktopPortraitDockGuard = memo(function DesktopPortraitDockGuard() {
   return null;
 });
 
+const DesktopMiniPipGuard = memo(function DesktopMiniPipGuard({ sourceOverlayOpen }: { sourceOverlayOpen: boolean }) {
+  const { tab, stack } = useNavigation();
+  const { capabilities } = useSourceState();
+  const { loginOpen } = useLoginModal();
+  const topStackKind = stack[stack.length - 1]?.kind;
+  const isPlaybackPage = (stack.length === 0 && tab === "home" && capabilities.home) || topStackKind === "feed" || topStackKind === "post";
+
+  useEffect(() => {
+    if (!isDesktopMiniPipSupported()) return;
+    resetDesktopMiniPipOnStartup();
+  }, []);
+
+  useEffect(() => {
+    if (isPlaybackPage && !loginOpen && !sourceOverlayOpen) return;
+    const snap = getDesktopMiniPipSnapshot();
+    if (snap.active || snap.busy) {
+      void exitDesktopMiniPip();
+    }
+  }, [isPlaybackPage, loginOpen, sourceOverlayOpen]);
+
+  return null;
+});
+
 /* ============ 桌面窗口壳（Windows / macOS / Linux）============ */
 const DesktopShell = memo(function DesktopShell({ sourceOverlayOpen, updatePromptSuppressed, langBarSuppressed, onOpenSourceSwitcher }: {
   sourceOverlayOpen: boolean;
@@ -1266,19 +1308,27 @@ const DesktopShell = memo(function DesktopShell({ sourceOverlayOpen, updatePromp
   const { theater } = usePlaybackChrome();
   const portraitDock = usePortraitDock();
   const portraitDocked = portraitDock.active;
+  const miniPip = useDesktopMiniPip();
+  const miniPipActive = miniPip.active;
   return (
     <div
       className={`absolute inset-0 flex flex-col bg-canvas win-root plat-${platform}`}
       data-portrait-dock={portraitDocked ? "true" : undefined}
     >
       <DesktopPortraitDockGuard />
+      <DesktopMiniPipGuard sourceOverlayOpen={sourceOverlayOpen} />
       <Suspense fallback={<div className="win-titlebar shrink-0 w-full" aria-hidden />}>
         <DesktopTitleBar collapsed={collapsed} onToggle={toggleCollapsed} />
       </Suspense>
       <div className="relative flex-1 min-h-0">
         <ShellInner collapsed={collapsed || theater} theater={theater} portraitDocked={portraitDocked} sourceOverlayOpen={sourceOverlayOpen} langBarSuppressed={langBarSuppressed} onOpenSourceSwitcher={onOpenSourceSwitcher} />
       </div>
-      <AppUpdatePromptGate suppressed={updatePromptSuppressed || portraitDocked} />
+      <AppUpdatePromptGate suppressed={updatePromptSuppressed || portraitDocked || miniPipActive} />
+      {miniPipActive && (
+        <Suspense fallback={null}>
+          <DesktopMiniPipOverlay />
+        </Suspense>
+      )}
       {/* 边缘缩放热区只对无边框窗口（Windows / Linux）有效，macOS 走原生窗口边框 */}
       {(platform === "windows" || platform === "linux") && (
         <Suspense fallback={null}>
@@ -1353,6 +1403,7 @@ const ShellInner = memo(function ShellInner({ collapsed, theater, portraitDocked
         if (sourceOverlayOpen) { closeQuickOverlay(); return; }
         if (fs) { setFs(false); return; }
         if (getFullscreenElement()) { void exitDocumentFullscreen().catch(() => {}); return; }
+        if (isDesktopMiniPipActive()) { void exitDesktopMiniPip(); return; }
         if (stack.length) { pop(); return; }
         if (getPortraitDockSnapshot().active) { void exitPortraitDock(); return; }
         if (theater) { setTheater(false); return; }

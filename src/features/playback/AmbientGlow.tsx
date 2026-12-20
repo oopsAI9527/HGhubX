@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { isLinuxWebKit, isMobile } from "../../shared/api/api";
-import { isNativePipActive, subscribeNativePip } from "./nativePip";
+import { isAnyPipActive, subscribeAnyPip } from "./pip";
 import "../../styles/ambient-glow.css";
 
 // Rely on GPU bilinear upscaling of a tiny sample grid on both desktop (12x7 @ 4 Hz)
@@ -73,7 +73,7 @@ export default function AmbientGlow({ videoRef, active }: {
       }
     };
 
-    const isPausedByHost = () => document.hidden || isNativePipActive();
+    const isPausedByHost = () => document.hidden || isAnyPipActive(video);
     let pausedByHost = isPausedByHost();
 
     const draw = (force = false) => {
@@ -172,7 +172,7 @@ export default function AmbientGlow({ videoRef, active }: {
     video.addEventListener("ended", onPauseOrEnded);
     video.addEventListener("seeked", drawNow);
     document.addEventListener("visibilitychange", onVisibility);
-    const unsubPip = subscribeNativePip(onVisibility);
+    const unsubPip = subscribeAnyPip(onVisibility);
     draw(true);
     schedule();
 

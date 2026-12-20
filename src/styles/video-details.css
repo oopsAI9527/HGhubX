@@ -120,6 +120,8 @@ button.feed-current-quality::after { content:""; position:absolute; inset:-4px; 
 .playback-quick-grid[data-tile-count="7"]>.playback-quick-tile.ios-button:nth-child(-n+4) { grid-column:span 3; }
 .playback-quick-grid[data-tile-count="10"]>.playback-quick-tile.ios-button:nth-child(-n+8) { grid-column:span 3; }
 .playback-quick-grid[data-tile-count="10"]>.playback-quick-tile.ios-button:nth-child(n+9) { grid-column:span 6; }
+.playback-quick-grid[data-tile-count="11"]>.playback-quick-tile.ios-button:nth-child(-n+8) { grid-column:span 3; }
+.playback-quick-grid[data-tile-count="11"]>.playback-quick-tile.ios-button:nth-child(n+9) { grid-column:span 4; }
 .playback-quick-tile-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; line-height:1; }
 .playback-quick-tile-label { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; max-width:100%; overflow:hidden; white-space:normal; overflow-wrap:break-word; font-size:11.5px; font-weight:600; line-height:1.25; }
 .playback-quick-tile.ios-button.is-on { border-color:color-mix(in srgb,var(--p-accent,var(--p-primary)) 55%,var(--ios-edge)); background:var(--p-pc); color:var(--p-on-pc); }
@@ -207,6 +209,8 @@ html[data-size-class="expanded"] .ios-overlay-sheet[data-sheet-variant="companio
   .playback-quick-grid[data-tile-count="7"]>.playback-quick-tile.ios-button:nth-child(n+4) { grid-column:span 6; }
   .playback-quick-grid:is([data-tile-count="8"],[data-tile-count="10"])>.playback-quick-tile.ios-button:nth-child(-n+6) { grid-column:span 4; }
   .playback-quick-grid:is([data-tile-count="8"],[data-tile-count="10"])>.playback-quick-tile.ios-button:nth-child(n+7) { grid-column:span 6; }
+  .playback-quick-grid[data-tile-count="11"]>.playback-quick-tile.ios-button:nth-child(-n+9) { grid-column:span 4; }
+  .playback-quick-grid[data-tile-count="11"]>.playback-quick-tile.ios-button:nth-child(n+10) { grid-column:span 6; }
   .playback-setting-fit-row { flex-wrap:wrap; }
   .playback-setting-fit-row>.playback-setting-size.ios-segmented { width:100%; margin-left:0; }
   .playback-setting-rates .playback-rate-pills>.ios-button.playback-rate-pill,

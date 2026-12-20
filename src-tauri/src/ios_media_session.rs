@@ -10,6 +10,7 @@ extern "C" {
         background_play: c_int,
         muted: c_int,
         buffering: c_int,
+        pip_active: c_int,
     );
     fn hghubx_ios_media_clear();
 }
@@ -40,14 +41,21 @@ pub(crate) fn bind_app(app: tauri::AppHandle) {
     }
 }
 
-/// Synchronizes iOS `AVAudioSession` active/playback/muted/buffering/background-audio state.
-pub(crate) fn sync(playing: bool, background_play: bool, muted: bool, buffering: bool) {
+/// Synchronizes iOS `AVAudioSession` active/playback/muted/buffering/PiP/background-audio state.
+pub(crate) fn sync(
+    playing: bool,
+    background_play: bool,
+    muted: bool,
+    buffering: bool,
+    pip_active: bool,
+) {
     unsafe {
         hghubx_ios_media_sync(
             c_int::from(playing),
             c_int::from(background_play),
             c_int::from(muted),
             c_int::from(buffering),
+            c_int::from(pip_active),
         );
     }
 }

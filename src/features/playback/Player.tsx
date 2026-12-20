@@ -8,11 +8,13 @@ import { createPlaybackClock, type PlaybackClock } from "./playbackClock";
 import { useSeekInput } from "./useSeekInput";
 import PlaybackLock from "./PlaybackLock";
 import VideoSurface, { type VideoHandle } from "./VideoSurface";
-import { useMediaSession } from "./mediaSession";
+import { useMediaSession, getActivePlaybackControlsSnapshot } from "./mediaSession";
 import { useInlinePlayerFullscreen } from "./useInlinePlayerFullscreen";
 import { nextQuickRate, stepPlaybackRate } from "./playbackRates";
+import { isManualPipSupported, toggleUniversalPip } from "./pip";
+import { exitDesktopMiniPip, isDesktopMiniPipActive } from "../../shared/model/desktopMiniPip";
 import "../../styles/post-player.css";
-import { ICompress, IExpand, ILockF, IPauseF, IPlayF, IVol, IVolMute } from "../../shared/ui/icons";
+import { ICompress, IExpand, ILockF, IPauseF, IPip, IPlayF, IVol, IVolMute } from "../../shared/ui/icons";
 import { ErrorRecoveryActions } from "../../shared/ui/ErrorRecoveryActions";
 import { tr } from "../../shared/i18n";
 
@@ -113,6 +115,16 @@ export default function Player({
   const { slotRef, wrapRef, host, full, fallback, toggleFull } = useInlinePlayerFullscreen({
     active, src, scopeKey, videoRef, activity,
   });
+  const handleToggleFull = useCallback(() => {
+    if (isDesktopMiniPipActive()) {
+      void exitDesktopMiniPip({ restoreMaximized: false, restoreBounds: false });
+    }
+    toggleFull();
+  }, [toggleFull]);
+  const pipSupported = isManualPipSupported();
+  const handleTogglePip = useCallback(() => {
+    toggleUniversalPip(videoRef.current);
+  }, []);
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
   /* 短暂 HLS 缓冲（waiting→playing 几百毫秒内结束）不闪整屏转圈（issue #165）：
@@ -202,8 +214,20 @@ export default function Player({
     setRate(next);
   };
 
-  const shortcutState = useRef({ rate, duration, onToggleMute, toggleFull });
-  shortcutState.current = { rate, duration, onToggleMute, toggleFull };
+  useEffect(() => {
+    if (!active || !onToggleMute) return undefined;
+    const onMiniMute = (e: Event) => {
+      const video = videoRef.current;
+      if (!video || getActivePlaybackControlsSnapshot().video !== video) return;
+      e.preventDefault();
+      onToggleMute();
+    };
+    window.addEventListener("hg:mini-pip-toggle-mute", onMiniMute);
+    return () => window.removeEventListener("hg:mini-pip-toggle-mute", onMiniMute);
+  }, [active, onToggleMute]);
+
+  const shortcutState = useRef({ rate, duration, onToggleMute, toggleFull: handleToggleFull, togglePip: handleTogglePip, pipSupported });
+  shortcutState.current = { rate, duration, onToggleMute, toggleFull: handleToggleFull, togglePip: handleTogglePip, pipSupported };
   useEffect(() => {
     if (!active || controlsLocked) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -215,7 +239,7 @@ export default function Player({
         || target.isContentEditable || target.closest('[contenteditable=""], [contenteditable="true"], [role="dialog"], [role="menu"]'))) {
         return;
       }
-      const { rate: curRate, duration: curDur, onToggleMute: muteCb, toggleFull: fullCb } = shortcutState.current;
+      const { rate: curRate, duration: curDur, onToggleMute: muteCb, toggleFull: fullCb, togglePip: pipCb, pipSupported: canPip } = shortcutState.current;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         if (target?.closest?.('[role="slider"]')) return;
         e.preventDefault();
@@ -256,6 +280,12 @@ export default function Player({
         case "f":
           e.preventDefault();
           fullCb();
+          break;
+        case "p":
+          if (!isMobile && canPip) {
+            e.preventDefault();
+            pipCb();
+          }
           break;
         case "r":
           e.preventDefault();
@@ -378,7 +408,12 @@ export default function Player({
                   <ILockF size={16} />
                 </Button>
                 <Button onClick={cycleRate} aria-label={tr("player.playbackSpeedX", rate)} className="text-[12px] font-bold text-white/85 pressable tabular-nums">{rate}x</Button>
-                <Button onClick={toggleFull} aria-label={full ? tr("feed.exitFullscreen") : tr("common.fullscreen")} aria-pressed={full} className="pressable">
+                {pipSupported && (
+                  <Button onClick={handleTogglePip} aria-label={tr("player.pip")} title={tr("player.pip")} className="pressable">
+                    <IPip size={16} />
+                  </Button>
+                )}
+                <Button onClick={handleToggleFull} aria-label={full ? tr("feed.exitFullscreen") : tr("common.fullscreen")} aria-pressed={full} className="pressable">
                   {full ? <ICompress size={16} /> : <IExpand size={16} />}
                 </Button>
               </div>

@@ -9,7 +9,7 @@ const MAP: [string, string][] = [
 export default function ResizeHandles() {
   const win = getCurrentWindow();
   return (
-    <div className="pointer-events-none absolute inset-0 z-[70]">
+    <div className="win-resize-layer pointer-events-none absolute inset-0 z-[70]">
       {MAP.map(([edge, dir]) => (
         <div key={edge}
           className={`win-resize win-resize-${edge} pointer-events-auto`}

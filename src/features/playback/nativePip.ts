@@ -160,7 +160,11 @@ function resolveVideoHost(video: HTMLVideoElement | null): HTMLElement | null {
   return video.closest<HTMLElement>("[data-hg-video-surface]") ?? video.parentElement;
 }
 
-function setPipTargetVideo(video: HTMLVideoElement | null): void {
+export function getActivePipTargetVideo(): HTMLVideoElement | null {
+  return activeTargetVideo && activeTargetVideo.isConnected ? activeTargetVideo : null;
+}
+
+export function setPipTargetVideo(video: HTMLVideoElement | null): void {
   if (
     video
     && video === activeTargetVideo

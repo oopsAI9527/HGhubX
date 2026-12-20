@@ -315,6 +315,9 @@ export function installFixture({ theme, titles, metrics = [], metricPages = 1, m
       if (command === "desktop_portrait_enter") return { active: true, width: 460, height: 800, x: 820, y: 0 };
       if (command === "desktop_portrait_capture_dock") return null;
       if (command === "desktop_portrait_exit") return false;
+      if (command === "desktop_mini_pip_enter") return { active: true, width: 440, height: 248, x: 800, y: 500, pinned: true };
+      if (command === "desktop_mini_pip_capture") return null;
+      if (command === "desktop_mini_pip_exit") return false;
       if (command === "lan_get_config") return { deviceId: "std-fixture-device", deviceName: "Fixture Device", allowBackground: false };
       if (command === "lan_session_update_config") return { deviceId: "std-fixture-device", deviceName: args.deviceName || "Fixture Device", allowBackground: Boolean(args.allowBackground) };
       if (command === "lan_session_start") {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import type Hls from "hls.js";
 import { isBackgroundSessionActive, registerVideoPlayWanted } from "./mediaSession";
 import { isNativePipActive, subscribeNativePip } from "./nativePip";
+import { bindVideoWebPipEvents, isVideoInWebPip } from "./webPip";
 
 /** Delay before detaching HLS workers and hardware decoders while backgrounded without backgroundPlay/PiP. */
 export const BACKGROUND_SUSPEND_DELAY_MS = 30_000;
@@ -21,9 +22,7 @@ export function usePlaybackActivity(
 ) {
   const [docHidden, setDocHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   const [nativePip, setNativePip] = useState(isNativePipActive);
-  const [webPip, setWebPip] = useState(
-    () => typeof document !== "undefined" && !!videoRef.current && document.pictureInPictureElement === videoRef.current,
-  );
+  const [webPip, setWebPip] = useState(() => isVideoInWebPip(videoRef.current));
   const [bgActive, setBgActive] = useState(
     () => typeof document !== "undefined" && document.hidden && backgroundPlay && active && autoPlay && isBackgroundSessionActive(),
   );
@@ -42,8 +41,8 @@ export function usePlaybackActivity(
   useLayoutEffect(() => { wanted.current = autoPlay; }, [src, autoPlay]);
 
   const inPip = (v: HTMLVideoElement | null) =>
-    typeof document !== "undefined" && !!v && (
-      document.pictureInPictureElement === v
+    !!v && (
+      isVideoInWebPip(v)
       || (isNativePipActive() && latest.current.propActive)
     );
 
@@ -304,28 +303,46 @@ export function usePlaybackActivity(
       v.pause();
       if (hlsRef.current?.levels.length) hlsRef.current.stopLoad();
     };
-    const onEnterPip = () => setWebPip(true);
-    const onLeavePip = () => {
+    const unbindWebPip = bindVideoWebPipEvents(v, (entered) => {
+      if (entered) {
+        setWebPip(true);
+        return;
+      }
       setWebPip(false);
       if (latest.current.active) return;
+      const hidden = typeof document !== "undefined" && document.hidden;
+      if (
+        hidden
+        && latest.current.backgroundPlay
+        && latest.current.propActive
+        && (wanted.current || (!v.paused && !v.ended))
+      ) {
+        latest.current.bgActive = true;
+        latest.current.bgKeepAlive = true;
+        latest.current.active = true;
+        previous.current = true;
+        setBgActive(true);
+        latest.current.trace("page.background_continue", {
+          play_wanted: wanted.current,
+          source: "pip_exit",
+        });
+        return;
+      }
       wanted.current = !v.paused;
       v.pause();
       if (hlsRef.current?.levels.length) hlsRef.current.stopLoad();
       latest.current.trace("page.suspended", { play_wanted: wanted.current, source: "pip_exit" });
-    };
+    });
     const unregisterPlayWanted = registerVideoPlayWanted(v, () => wanted.current);
     v.addEventListener("play", guard);
     v.addEventListener("playing", guard);
-    v.addEventListener("enterpictureinpicture", onEnterPip);
-    v.addEventListener("leavepictureinpicture", onLeavePip);
     return () => {
       playSeq.current += 1;
       mounted.current = false;
       unregisterPlayWanted();
+      unbindWebPip();
       v.removeEventListener("play", guard);
       v.removeEventListener("playing", guard);
-      v.removeEventListener("enterpictureinpicture", onEnterPip);
-      v.removeEventListener("leavepictureinpicture", onLeavePip);
       v.pause();
     };
   }, [videoRef, hlsRef]);

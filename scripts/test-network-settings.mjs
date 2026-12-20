@@ -104,7 +104,7 @@ try {
         if (command === "cache_clear") return { webCache: true, platform: "linux", freedBytes: 0, remainingBytes: 0 };
         if (command === "api_me") return { user, interactions, origin: fixture.base };
         if (command === "api_account_history") return { items: [], pagination: { page: args.page, pages: 1, size: args.size, total: 0 } };
-        if (command === "debug_log" || command === "playback_log_write" || command === "line_cancel" || command === "sync_app_theme" || command === "browser_verify_focus" || command === "browser_verify_cancel" || command === "browser_verify_confirm" || command === "browser_verify_reload" || command === "browser_verify_bounds" || command === "desktop_portrait_enter" || command === "desktop_portrait_capture_dock" || command === "desktop_portrait_exit") return;
+        if (command === "debug_log" || command === "playback_log_write" || command === "line_cancel" || command === "sync_app_theme" || command === "browser_verify_focus" || command === "browser_verify_cancel" || command === "browser_verify_confirm" || command === "browser_verify_reload" || command === "browser_verify_bounds" || command === "desktop_portrait_enter" || command === "desktop_portrait_capture_dock" || command === "desktop_portrait_exit" || command === "desktop_mini_pip_enter" || command === "desktop_mini_pip_capture" || command === "desktop_mini_pip_exit") return;
         if (command === "i18n_fetch_registry") return { revision: 1, packs: [] };
         if (command === "i18n_list_installed") return [];
         if (command === "playback_log_status") return { enabled: false, path: "fixture.log", error: null };

@@ -23,11 +23,24 @@ pub struct PortraitDockPref {
 }
 
 #[cfg(all(desktop, not(target_env = "ohos")))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SavedWindowBounds {
+    pub(crate) outer_position: Option<tauri::PhysicalPosition<i32>>,
+    pub(crate) inner_size: tauri::PhysicalSize<u32>,
+    pub(crate) maximized: bool,
+}
+
+#[cfg(all(desktop, not(target_env = "ohos")))]
+pub(crate) fn take_saved_bounds() -> Option<SavedWindowBounds> {
+    imp::take_saved_bounds()
+}
+
+#[cfg(all(desktop, not(target_env = "ohos")))]
 mod imp {
-    use super::{PortraitDockGeometry, PortraitDockPref};
+    use super::{PortraitDockGeometry, PortraitDockPref, SavedWindowBounds};
     use std::sync::Mutex;
     use tauri::{
-        LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Size,
+        LogicalPosition, LogicalSize, Manager, PhysicalSize, Position, Size,
     };
 
     const MAIN_WINDOW: &str = "main";
@@ -43,14 +56,14 @@ mod imp {
     const MAX_TITLEBAR_HEIGHT: f64 = 80.0;
     const MAX_WORK_WIDTH_RATIO: f64 = 0.55;
 
-    #[derive(Debug, Clone, Copy)]
-    struct SavedWindowBounds {
-        outer_position: Option<PhysicalPosition<i32>>,
-        inner_size: PhysicalSize<u32>,
-        maximized: bool,
-    }
-
     static SAVED_BOUNDS: Mutex<Option<SavedWindowBounds>> = Mutex::new(None);
+
+    pub(crate) fn take_saved_bounds() -> Option<SavedWindowBounds> {
+        SAVED_BOUNDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
 
     struct WorkAreaLogical {
         x: f64,

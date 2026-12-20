@@ -10,6 +10,7 @@ import {
   subscribeNativePip,
   syncNativePipState,
 } from "./nativePip";
+import { bindVideoWebPipEvents, isVideoInWebPip } from "./webPip";
 
 export type MediaSessionActionType =
   | "play"
@@ -50,6 +51,7 @@ type NativeMediaSessionState = {
   backgroundPlay: boolean;
   muted?: boolean;
   buffering?: boolean;
+  pipActive?: boolean;
   artworkKey: string;
   artworkBase64?: string;
 };
@@ -92,10 +94,116 @@ type OwnerState = {
   canNext: boolean;
   backgroundPlay: boolean;
   autoPip: boolean;
+  pipActive: boolean;
   bgKeepAlive: boolean;
   artwork: CapturedArtwork | null;
   handlers: OwnerHandlers;
 };
+
+export type ActivePlaybackControlsSnapshot = {
+  hasOwner: boolean;
+  title: string;
+  playing: boolean;
+  muted: boolean;
+  duration: number;
+  canPrev: boolean;
+  canNext: boolean;
+  video: HTMLVideoElement | null;
+};
+
+const EMPTY_ACTIVE_CONTROLS: ActivePlaybackControlsSnapshot = {
+  hasOwner: false,
+  title: "",
+  playing: false,
+  muted: false,
+  duration: 0,
+  canPrev: false,
+  canNext: false,
+  video: null,
+};
+
+let activeControlsSnapshot: ActivePlaybackControlsSnapshot = EMPTY_ACTIVE_CONTROLS;
+const activeControlsListeners = new Set<() => void>();
+
+function notifyActiveControls(): void {
+  const owner = activeOwner;
+  const video = owner?.handlers.getVideo() ?? null;
+  const next: ActivePlaybackControlsSnapshot = owner
+    ? {
+        hasOwner: true,
+        title: owner.title,
+        playing: owner.playing,
+        muted: owner.muted,
+        duration: safeDuration(owner.duration),
+        canPrev: owner.canPrev,
+        canNext: owner.canNext,
+        video,
+      }
+    : EMPTY_ACTIVE_CONTROLS;
+  const prev = activeControlsSnapshot;
+  if (
+    prev.hasOwner === next.hasOwner
+    && prev.title === next.title
+    && prev.playing === next.playing
+    && prev.muted === next.muted
+    && prev.duration === next.duration
+    && prev.canPrev === next.canPrev
+    && prev.canNext === next.canNext
+    && prev.video === next.video
+  ) {
+    return;
+  }
+  activeControlsSnapshot = next;
+  for (const listener of activeControlsListeners) {
+    try {
+      listener();
+    } catch { /* ignore */ }
+  }
+}
+
+export function getActivePlaybackControlsSnapshot(): ActivePlaybackControlsSnapshot {
+  return activeControlsSnapshot;
+}
+
+export function subscribeActivePlaybackControls(listener: () => void): () => void {
+  activeControlsListeners.add(listener);
+  return () => {
+    activeControlsListeners.delete(listener);
+  };
+}
+
+export function triggerActivePlaybackToggle(): void {
+  const owner = activeOwner;
+  if (!owner) return;
+  if (owner.handlers.onToggle) owner.handlers.onToggle();
+  else if (owner.playing) owner.handlers.onPause();
+  else owner.handlers.onPlay();
+}
+
+export function triggerActivePlaybackPrev(): void {
+  activeOwner?.handlers.onPrev?.();
+}
+
+export function triggerActivePlaybackNext(): void {
+  activeOwner?.handlers.onNext?.();
+}
+
+export function triggerActivePlaybackSeek(seconds: number): void {
+  if (!Number.isFinite(seconds) || seconds < 0) return;
+  activeOwner?.handlers.onSeekTo(seconds);
+}
+
+export function triggerActivePlaybackToggleMute(): void {
+  const video = activeOwner?.handlers.getVideo() ?? null;
+  if (typeof window !== "undefined") {
+    const evt = new Event("hg:mini-pip-toggle-mute", { cancelable: true });
+    window.dispatchEvent(evt);
+    if (evt.defaultPrevented) return;
+  }
+  if (video) {
+    video.muted = !video.muted;
+  }
+}
 
 const ARTWORK_MAX_DIM = 256;
 const ARTWORK_RETRY_DIM = 192;
@@ -897,14 +1005,15 @@ function syncNativeSession(owner: OwnerState, immediate: boolean, forcePosition 
     // `playing: true, muted: false` sync authoritative until `<video>` finishes starting.
     if (!(isIosAudioPrepPending() && !owner.muted && !owner.playing)) {
       // iOS Control Center / Lockscreen / Dynamic Island read metadata, artwork, and position
-      // from Web navigator.mediaSession; only sync (playing, backgroundPlay, muted, buffering)
+      // from Web navigator.mediaSession; only sync (playing, backgroundPlay, muted, buffering, pipActive)
       // transitions to native AVAudioSession so 1.5s position ticks never spam IPC.
       const iosBuffering = owner.playing && !owner.muted && owner.buffering;
-      const iosDigest = `${owner.playing ? 1 : 0}:${owner.backgroundPlay ? 1 : 0}:${owner.muted ? 1 : 0}:${iosBuffering ? 1 : 0}`;
+      const iosPip = owner.pipActive;
+      const iosDigest = `${owner.playing ? 1 : 0}:${owner.backgroundPlay ? 1 : 0}:${owner.muted ? 1 : 0}:${iosBuffering ? 1 : 0}:${iosPip ? 1 : 0}`;
       if (iosDigest !== lastIosSyncDigest) {
         lastIosSyncDigest = iosDigest;
         iosNativeSessionActive = true;
-        if (owner.muted) iosPlaybackApplied = false;
+        if (owner.muted && !iosPip) iosPlaybackApplied = false;
         const dur = safeDuration(owner.duration);
         const pos = safePosition(owner.position, dur);
         const payload: NativeMediaSessionState = {
@@ -920,6 +1029,7 @@ function syncNativeSession(owner: OwnerState, immediate: boolean, forcePosition 
           backgroundPlay: owner.backgroundPlay,
           muted: owner.muted,
           buffering: iosBuffering,
+          pipActive: iosPip,
           artworkKey: owner.artwork?.key ?? "",
           artworkBase64: undefined,
         };
@@ -1034,7 +1144,8 @@ function syncNativeSession(owner: OwnerState, immediate: boolean, forcePosition 
 
   if (useHarmonyIpc) {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const harmonyDigest = `${owner.title}\0${owner.artist}\0${owner.album}\0${owner.playing ? 1 : 0}\0${durMs}\0${rate}\0${owner.canPrev ? 1 : 0}\0${owner.canNext ? 1 : 0}\0${owner.backgroundPlay ? 1 : 0}\0${artKey}`;
+    const effectiveBgPlay = owner.backgroundPlay || owner.pipActive;
+    const harmonyDigest = `${owner.title}\0${owner.artist}\0${owner.album}\0${owner.playing ? 1 : 0}\0${durMs}\0${rate}\0${owner.canPrev ? 1 : 0}\0${owner.canNext ? 1 : 0}\0${effectiveBgPlay ? 1 : 0}\0${artKey}`;
     const expectedPosMs = lastHarmonySyncPlaying
       ? lastHarmonySyncPosMs + Math.max(0, now - lastHarmonySyncAtMs) * lastHarmonySyncRate
       : lastHarmonySyncPosMs;
@@ -1056,7 +1167,7 @@ function syncNativeSession(owner: OwnerState, immediate: boolean, forcePosition 
         playbackRate: rate,
         canPrev: owner.canPrev,
         canNext: owner.canNext,
-        backgroundPlay: owner.backgroundPlay,
+        backgroundPlay: effectiveBgPlay,
         artworkKey: artKey,
       };
       if (sendArtwork && owner.artwork) {
@@ -1108,6 +1219,7 @@ function computeOwnerStateDigest(owner: OwnerState): string {
     owner.canNext ? 1 : 0,
     owner.backgroundPlay ? 1 : 0,
     owner.autoPip ? 1 : 0,
+    owner.pipActive ? 1 : 0,
     owner.bgKeepAlive ? 1 : 0,
     owner.artwork?.key ?? "",
   ].join("\0");
@@ -1162,6 +1274,7 @@ function publishOwner(
   if (!positionOnly) {
     syncOwnerNativePip(owner);
   }
+  notifyActiveControls();
 }
 
 function cancelDeferredRelease(): void {
@@ -1224,6 +1337,7 @@ function finalizeMediaSessionTeardown(): void {
     queueNativeIpcClear();
   }
   clearNativePipState();
+  notifyActiveControls();
 }
 
 function ensureDeferredReleaseVisibilityFlush(): void {
@@ -1240,6 +1354,7 @@ function scheduleForegroundUnmountRelease(ownerId: number): void {
   if (activeOwner?.ownerId !== ownerId) return;
   restoreDuckedVolume(activeOwner.handlers.getVideo());
   activeOwner = null;
+  notifyActiveControls();
   detachActiveOwnerDigests();
   if (typeof window === "undefined") {
     finalizeMediaSessionTeardown();
@@ -1259,6 +1374,7 @@ function releaseMediaSession(ownerId: number): void {
   if (activeOwner?.ownerId !== ownerId) return;
   restoreDuckedVolume(activeOwner.handlers.getVideo());
   activeOwner = null;
+  notifyActiveControls();
   finalizeMediaSessionTeardown();
 }
 
@@ -1303,6 +1419,7 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
 
   const [docHidden, setDocHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   const [nativePip, setNativePip] = useState(isNativePipActive);
+  const [webPip, setWebPip] = useState(() => isVideoInWebPip(options.getVideo()));
   const [bgKeepAlive, setBgKeepAlive] = useState(false);
   const bgKeepAliveRef = useRef(false);
   const bgPauseTimerRef = useRef<number | null>(null);
@@ -1402,7 +1519,7 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
   };
 
   const isInAnyPip = (video: HTMLVideoElement | null): boolean => (
-    (!!video && typeof document !== "undefined" && document.pictureInPictureElement === video)
+    isVideoInWebPip(video)
     || (isNativePipActive() && latest.current.active)
   );
 
@@ -1447,7 +1564,7 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
       if (hidden) {
         const cur = latest.current;
         const video = cur.getVideo();
-        const inPip = (!!video && document.pictureInPictureElement === video) || (isNativePipActive() && cur.active);
+        const inPip = isVideoInWebPip(video) || (isNativePipActive() && cur.active);
         const now = typeof performance !== "undefined" ? performance.now() : Date.now();
         const recentSystemPause = (isIos || isAndroid)
           && Boolean(video && video.paused && !video.ended && isVideoPlayWanted(video))
@@ -1492,8 +1609,9 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
   if (options.playing && !docHidden && stoppedHiddenRef.current) {
     stoppedHiddenRef.current = false;
   }
-  const inPip = (typeof document !== "undefined" && !!videoEl && document.pictureInPictureElement === videoEl)
-    || (nativePip && options.active);
+  const inPip = isVideoInWebPip(videoEl)
+    || (nativePip && options.active)
+    || (webPip && options.active);
   const sessionEnabled = options.active
     && !stoppedHiddenRef.current
     && (!docHidden || inPip || (options.backgroundPlay && bgKeepAlive));
@@ -1528,6 +1646,7 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
       canNext: Boolean(cur.canNext && cur.onNext),
       backgroundPlay: cur.backgroundPlay,
       autoPip: Boolean(cur.autoPip),
+      pipActive: isInAnyPip(video),
       bgKeepAlive: bgKeepAliveRef.current,
       artwork: artworkRef.current.mediaKey === cur.mediaKey ? artworkRef.current.art : null,
       handlers: {
@@ -1600,6 +1719,7 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
       options.backgroundPlay ? 1 : 0,
       options.autoPip ? 1 : 0,
       nativePip ? 1 : 0,
+      webPip ? 1 : 0,
       bgKeepAlive ? 1 : 0,
       locale,
     ].join("\0");
@@ -1665,6 +1785,7 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
     options.backgroundPlay,
     options.autoPip,
     nativePip,
+    webPip,
     bgKeepAlive,
     locale,
   ]);
@@ -1916,11 +2037,12 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
         sync(true, "state");
       }, VOLUME_DEBOUNCE_MS);
     };
-    const onPipLeave = () => {
-      if (typeof document !== "undefined" && document.hidden && !latest.current.backgroundPlay) {
+    const unbindWebPip = bindVideoWebPipEvents(video, (active) => {
+      setWebPip(active);
+      if (!active && typeof document !== "undefined" && document.hidden && !latest.current.backgroundPlay) {
         releaseMediaSession(ownerId);
       }
-    };
+    });
 
     video.addEventListener("play", onStateImmediate);
     video.addEventListener("playing", onSteadyFrame);
@@ -1934,12 +2056,12 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
     video.addEventListener("loadeddata", onSteadyFrame);
     video.addEventListener("resize", onResize);
     video.addEventListener("timeupdate", onTimeUpdate);
-    video.addEventListener("leavepictureinpicture", onPipLeave);
     return () => {
       frameSignal.cancelled = true;
       clearVolumeDebounce();
       clearRateDebounce();
       clearBgPauseTimer();
+      unbindWebPip();
       video.removeEventListener("play", onStateImmediate);
       video.removeEventListener("playing", onSteadyFrame);
       video.removeEventListener("pause", onStateImmediate);
@@ -1952,7 +2074,6 @@ export function useMediaSession(options: UseMediaSessionOptions): void {
       video.removeEventListener("loadeddata", onSteadyFrame);
       video.removeEventListener("resize", onResize);
       video.removeEventListener("timeupdate", onTimeUpdate);
-      video.removeEventListener("leavepictureinpicture", onPipLeave);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerId, sessionEnabled, options.mediaKey, videoEl]);

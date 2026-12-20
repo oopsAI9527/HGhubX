@@ -3,7 +3,7 @@ import { Button, SegmentedControl, Surface } from "../../shared/ui/ios/controls"
 import { Toggle } from "../../shared/ui/ui";
 import {
   IBoltF, IClock, IClose, IComment, ICompress, IExpand, IGlobe, IHeart, IHeartF,
-  IList, ILockF, IRefresh, IStar, IStarF, IVertSwap, IVol, IVolMute,
+  IList, ILockF, IPip, IRefresh, IStar, IStarF, IVertSwap, IVol, IVolMute,
 } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
 import { triggerHaptic } from "../../shared/lib/haptics";
@@ -57,6 +57,7 @@ export type PlaybackSettingsPanelProps = {
   canLines?: boolean;
   onOpenLines?: () => void;
   onReplay?: () => void;
+  onEnterPip?: () => void;
   fs?: boolean;
   fullscreenHidden?: boolean;
   onToggleFullscreen?: () => void;
@@ -74,7 +75,7 @@ export function PlaybackSettingsPanel({
   canSwipeEpisode = false, swipeEp = false, onToggleSwipe,
   canEpisodes = false, onOpenEpisodes,
   canLines = false, onOpenLines,
-  onReplay, fs = false, fullscreenHidden = false, onToggleFullscreen,
+  onReplay, onEnterPip, fs = false, fullscreenHidden = false, onToggleFullscreen,
   onOpenHandoff, onClose,
 }: PlaybackSettingsPanelProps) {
   const tiles: QuickTile[] = [];
@@ -166,6 +167,14 @@ export function PlaybackSettingsPanel({
       label: tr("feed.replayEpisode"),
       icon: <IRefresh size={18} />,
       onClick: onReplay,
+    });
+  }
+  if (hasMedia && !playbackDisabled && onEnterPip) {
+    tiles.push({
+      id: "pip",
+      label: tr("player.pip"),
+      icon: <IPip size={18} />,
+      onClick: onEnterPip,
     });
   }
   if (fullscreenHidden && hasMedia && !playbackDisabled && onToggleFullscreen) {

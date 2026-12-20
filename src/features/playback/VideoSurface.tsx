@@ -11,7 +11,9 @@ import { hlsErrorMessage, mediaErrorMessage } from "./mediaErrors";
 import { mediaHost, mediaResource, observeHls, playbackLogEnabled, registerHlsVersion, usePlayerDiagnostics } from "../../shared/diagnostics/playbackDiagnostics";
 import { usePlaybackActivity } from "./usePlaybackActivity";
 import { beginIosAudioPlaybackPrep, isIosAudioSessionPlaybackReady, syncIosWebAudioSession } from "./mediaSession";
-import { isNativePipActive, subscribeNativePip } from "./nativePip";
+import { isNativePipActive } from "./nativePip";
+import { isAnyPipActive, subscribeAnyPip } from "./pip";
+import { bindVideoWebPipEvents, isVideoInWebPip } from "./webPip";
 import { useProxyPlaybackRecovery } from "./useProxyPlaybackRecovery";
 import { createHlsRecovery, type HlsRecovery } from "./hlsRecovery";
 import AmbientGlow, { isAmbientGlowSupported } from "./AmbientGlow";
@@ -1119,15 +1121,13 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
-    const syncPip = () => setInPip(document.pictureInPictureElement === v || (isNativePipActive() && active));
-    v.addEventListener("enterpictureinpicture", syncPip);
-    v.addEventListener("leavepictureinpicture", syncPip);
-    const unsubNativePip = subscribeNativePip(syncPip);
+    const syncPip = () => setInPip(isVideoInWebPip(v) || (isNativePipActive() && active));
+    const unbindWebPip = bindVideoWebPipEvents(v, syncPip);
+    const unsubAnyPip = subscribeAnyPip(syncPip);
     syncPip();
     return () => {
-      v.removeEventListener("enterpictureinpicture", syncPip);
-      v.removeEventListener("leavepictureinpicture", syncPip);
-      unsubNativePip();
+      unbindWebPip();
+      unsubAnyPip();
     };
   }, [active]);
 
@@ -1835,7 +1835,7 @@ const VideoSurface = forwardRef<VideoHandle, Props>(function VideoSurface(
           if (
             mode === "both" && outro > 0 && !v.paused && activity.isActive()
             && !(typeof document !== "undefined" && document.hidden)
-            && !isNativePipActive()
+            && !isAnyPipActive(v)
             && d && Number.isFinite(d) && d > intro + outro + 15
             && v.currentTime >= d - outro && v.currentTime <= d + 0.5
             && outroHandledSrcRef.current !== latestSource.current

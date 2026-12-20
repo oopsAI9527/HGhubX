@@ -23,7 +23,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { DetailUpscaler } from "./detailUpscaler";
-import { isNativePipActive, subscribeNativePip } from "./nativePip";
+import { isAnyPipActive, subscribeAnyPip } from "./pip";
 import { superResolutionRequested, superResolutionVariant, type SuperResolutionVariant } from "./superResolutionRequest";
 import type { SuperResolutionTestDeblock, SuperResolutionTestDetailGain, SuperResolutionTestFaceMask, SuperResolutionTestGrain, SuperResolutionTestPortraitContrast, SuperResolutionTestScale } from "../../shared/model/store";
 import "../../styles/super-resolution.css";
@@ -777,7 +777,7 @@ export default function SuperResolutionCanvas({ videoRef, fit = "contain", activ
       hideCanvas();
     };
 
-    const isPausedByHost = () => document.hidden || isNativePipActive();
+    const isPausedByHost = () => document.hidden || isAnyPipActive(video);
     const drawOnce = () => {
       if (!video.requestVideoFrameCallback || video.paused) {
         safeDraw(video.currentTime, true);
@@ -1306,7 +1306,7 @@ export default function SuperResolutionCanvas({ videoRef, fit = "contain", activ
     video.addEventListener("resize", onSizeDirty);
     window.addEventListener("resize", onSizeDirty);
     document.addEventListener("visibilitychange", onVisibilityChange);
-    unsubNativePip = subscribeNativePip(onVisibilityChange);
+    unsubNativePip = subscribeAnyPip(onVisibilityChange);
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(onSizeDirty);
       resizeObserver.observe(video);

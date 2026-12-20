@@ -155,6 +155,13 @@ fn set_text_interaction(inner: *mut c_void, enabled: bool) {
         let config: Retained<WKWebViewConfiguration> = msg_send![view, configuration];
         let prefs = config.preferences();
         prefs.setTextInteractionEnabled(enabled);
+        let can_set_pip: objc2::runtime::Bool = msg_send![
+            &*config,
+            respondsToSelector: objc2::sel!(setAllowsPictureInPictureMediaPlayback:)
+        ];
+        if can_set_pip.as_bool() {
+            let _: () = msg_send![&*config, setAllowsPictureInPictureMediaPlayback: true];
+        }
         let _: () = msg_send![view, setAllowsLinkPreview: false];
     }
 }

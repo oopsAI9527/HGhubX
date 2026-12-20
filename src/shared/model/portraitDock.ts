@@ -309,6 +309,13 @@ export function togglePortraitDock(): Promise<boolean> {
   return enterPortraitDock();
 }
 
+/** 静默清退前端竖屏停靠态（原始窗口快照已由桌面迷你小窗接管，不再调用 `desktop_portrait_exit`）。 */
+export function clearPortraitDockForTransfer(): void {
+  opSeq += 1;
+  detachWindowListeners();
+  setState({ active: false, busy: false });
+}
+
 /** 启动阶段复位内存态并清理可能的重载残留，确保应用冷启动绝不卡在窄窗态。 */
 export function resetPortraitDockOnStartup(): void {
   if (startupResetDone || !isDesktopPortraitDockSupported()) return;
