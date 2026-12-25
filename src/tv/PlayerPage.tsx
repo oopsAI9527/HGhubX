@@ -33,7 +33,7 @@ import { TvDanmakuModal } from "./TvDanmakuModal";
 import type { TvContent, TvProgress } from "./model";
 import { focusElement, registerModalElement, useRemoteScope } from "./remote";
 import { TvModal, useTvLanCookieSync } from "./ui";
-import { usePlaybackPreferences } from "./preferences";
+import { TV_PLAYBACK_RATES, usePlaybackPreferences } from "./preferences";
 import { detailContent, failureMessage, playStreams, postParts, resolveTvResume, videoParts, type TvPart, type TvStreams } from "./player/content";
 import { isDemoOfflineSource } from "../shared/lib/demoSource";
 import { formatTvDisplayError, useTvAutoRetryOnCookies, type TvDisplayError } from "./siteAccessError";
@@ -79,7 +79,6 @@ function extractTvStreams(info: PlayInfo, expectedId: number, expectedPart: stri
   return { ...base, ...(qualities.length > 0 ? { qualities } : {}), ...(info.danmaku ? { danmaku: info.danmaku } : {}) };
 }
 
-const PLAYER_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3] as const;
 const SEEK_AUTO_COMMIT_MS = 750;
 const TV_PREFETCH_TTL_MS = 180_000;
 const TV_PREFETCH_REUSE_TTL_MS = 120_000;
@@ -1230,7 +1229,7 @@ export default function PlayerPage({
           )}
           <h3 id="player-rate-heading">{tr("common.speed")}</h3>
           <div data-tv-region="player-rates" role="group" aria-labelledby="player-rate-heading" className="tv-player-options-row">
-            {PLAYER_RATES.map(value => (
+            {TV_PLAYBACK_RATES.map(value => (
               <button key={value} data-tv-focus={`player:rate:${value}`} aria-pressed={rate === value} onClick={() => changeRate(value)}>
                 {value}×
               </button>

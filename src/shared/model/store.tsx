@@ -49,6 +49,7 @@ import {
 } from "./accountData";
 import type { LanSourceLibraryBucket } from "../lan/types";
 import { normalizeHiddenPlaybackButtons, type PlaybackButton } from "./playbackControls";
+import { DEFAULT_PLAYBACK_RATE, normalizePlaybackRate } from "../lib/playbackRates";
 import { runSilentSourceUpdate } from "./sourceAutoUpdate";
 import { tr } from "../i18n";
 
@@ -148,6 +149,8 @@ type Persist = GuestData & {
   muted: boolean;
   muteOnStartup: boolean;
   volume: number;
+  /** 全局固定播放倍速（0.5×–5×，默认 1×；跨视频与重启生效，播放器内切倍速同步更新） */
+  playbackRate: number;
   searchHist: string[];
   /** 上下划切集：多集视频上下滑就换集，而不是换下一部 */
   swipeEp: boolean;
@@ -183,7 +186,7 @@ type Persist = GuestData & {
 const LS = STORAGE_KEYS.app;
 const DEFAULTS: Persist = {
   likes: [], favs: [], history: [], follows: [],
-  muted: true, muteOnStartup: true, volume: 0.7, searchHist: [], swipeEp: true, preferHevc: true,
+  muted: true, muteOnStartup: true, volume: 0.7, playbackRate: DEFAULT_PLAYBACK_RATE, searchHist: [], swipeEp: true, preferHevc: true,
   balanceVolume: false, fsIdleSecs: 3, startupTab: "home", ambientGlow: false, enhanceMode: "off", enhanceStrength: "standard",
   idleControlsTransparency: 60,
   skipIntroSecs: 0, skipOutroSecs: 0, hlsAdFilter: false, holdSlowEnabled: false, hiddenPlaybackButtons: [], oledGuard: false,
@@ -309,6 +312,7 @@ function loadPersistWithMeta(): LoadedPersist {
     const holdSlowEnabled = p.holdSlowEnabled === true;
     const hiddenPlaybackButtons = normalizeHiddenPlaybackButtons(p.hiddenPlaybackButtons);
     const oledGuard = p.oledGuard === true;
+    const playbackRate = normalizePlaybackRate(p.playbackRate, DEFAULT_PLAYBACK_RATE);
     const idleControlsTransparency = normalizeIdleControlsTransparency(p.idleControlsTransparency);
     // Drop removed playback-wheel keys on upgrade while preserving all user data and preferences.
     const {
@@ -328,6 +332,7 @@ function loadPersistWithMeta(): LoadedPersist {
       swipeEp,
       muteOnStartup,
       muted: muteOnStartup || p.muted === true,
+      playbackRate,
       balanceVolume,
       fsIdleSecs,
       idleControlsTransparency,
@@ -463,6 +468,7 @@ type Store = {
   locked: boolean; setLocked: (v: boolean) => void;
   muted: boolean; setMuted: (v: boolean | ((p: boolean) => boolean)) => void;
   muteOnStartup: boolean; setMuteOnStartup: (on: boolean) => void;
+  playbackRate: number; setPlaybackRate: (rate: number) => void;
   swipeEp: boolean; setSwipeEp: (on: boolean) => void;
   preferHevc: boolean; setPreferHevc: (on: boolean) => void;
   balanceVolume: boolean; setBalanceVolume: (on: boolean) => void;
@@ -599,6 +605,7 @@ export type PreferencesState = Pick<
   | "dynamicColorStyle" | "setDynamicColorStyle"
   | "dynamicColorSpec" | "setDynamicColorSpec"
   | "muteOnStartup" | "setMuteOnStartup"
+  | "playbackRate" | "setPlaybackRate"
   | "swipeEp" | "setSwipeEp"
   | "preferHevc" | "setPreferHevc"
   | "balanceVolume" | "setBalanceVolume"
@@ -1461,6 +1468,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setMuteOnStartup = useCallback((on: boolean) => {
     setP((s) => ({ ...s, muteOnStartup: on }));
   }, []);
+  const setPlaybackRate = useCallback((rate: number) => {
+    setP((s) => {
+      const next = normalizePlaybackRate(rate, s.playbackRate);
+      return next === s.playbackRate ? s : { ...s, playbackRate: next };
+    });
+  }, []);
   const setSwipeEp = useCallback((on: boolean) => {
     setP((s) => ({ ...s, swipeEp: on }));
   }, []);
@@ -1584,6 +1597,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     dynamicColorSpec: dynamicColorState.spec,
     setDynamicColorSpec,
     muteOnStartup: p.muteOnStartup, setMuteOnStartup,
+    playbackRate: p.playbackRate, setPlaybackRate,
     swipeEp: p.swipeEp, setSwipeEp,
     preferHevc: p.preferHevc, setPreferHevc,
     balanceVolume: p.balanceVolume, setBalanceVolume,
@@ -1615,6 +1629,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     dynamicColorState.style, setDynamicColorStyle,
     dynamicColorState.spec, setDynamicColorSpec,
     p.muteOnStartup, setMuteOnStartup,
+    p.playbackRate, setPlaybackRate,
     p.swipeEp, setSwipeEp,
     p.preferHevc, setPreferHevc,
     p.balanceVolume, setBalanceVolume,

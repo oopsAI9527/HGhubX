@@ -349,7 +349,7 @@ export class DanmakuEngine {
       }
     }
 
-    const rate = Math.max(0.25, Math.min(4, playbackRate || 1));
+    const rate = Math.max(0.25, Math.min(5, playbackRate || 1));
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.width, this.height);
     if (this.active.length === 0) return;

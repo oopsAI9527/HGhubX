@@ -81,7 +81,7 @@ type Props = {
   paused: boolean;
   duration: number;
   rate: number;
-  setRate: Dispatch<SetStateAction<number>>;
+  setRate: (rate: number) => void;
   effRate: number;
   gestureCue: MobileGestureCue | null;
   lockedRate: number;
@@ -395,7 +395,7 @@ export function FeedPlayerShellChrome({
           onToggle={() => videoRef.current?.toggle()}
           onSeek={(t, source) => { videoRef.current?.seek(t, source); playbackClock.publish(t); }}
           onSeekInteraction={(phase, input, target, pointerTarget) => videoRef.current?.trace(`seek.input.${phase}`, { input, target, pointer_target: pointerTarget })}
-          onRate={(r) => { setRate(r); videoRef.current?.rate(r); }}
+          onRate={(r) => { onUnlockSpeed(); setRate(r); videoRef.current?.rate(r); }}
           onMute={() => setMuted((m) => !m)}
           onVolume={(v) => setVolume(v)}
           onLock={lockControls}

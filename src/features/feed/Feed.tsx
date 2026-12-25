@@ -56,7 +56,7 @@ export default function Feed({
   const sourceOrganization = useSourceOrganization();
   const { push } = useNavigationActions();
   const prefs = usePreferences();
-  const { swipeEp, setSwipeEp, preferHevc, setPreferHevc, ambientGlow } = prefs;
+  const { swipeEp, setSwipeEp, preferHevc, setPreferHevc, ambientGlow, playbackRate: rate, setPlaybackRate: setRate } = prefs;
   const toast = useToast();
   const isDesktop = !isMobile;
   const holdGuide = useMobileHoldGuide();
@@ -108,7 +108,6 @@ export default function Feed({
   const [endedKey, setEndedKey] = useState("");
   const [paused, setPaused] = useState(false);
   const [controlsLocked, setControlsLocked] = useState(false);
-  const [rate, setRate] = useState(1);
   const [waiting, setWaiting] = useState(false);
   const [err, setErr] = useState("");
   const [panel, setPanel] = useState<FeedPanel>(null);

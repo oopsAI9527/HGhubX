@@ -33,7 +33,7 @@ export type FeedKeyboardArgs = {
   playbackClock: PlaybackClock;
   duration: number;
   effRate: number;
-  setRate: Dispatch<SetStateAction<number>>;
+  setRate: (rate: number) => void;
   onUnlockSpeed: () => void;
   muted: boolean;
   setMuted: Dispatch<SetStateAction<boolean>>;

@@ -499,7 +499,8 @@ html.theme-light .win-search-launch { box-shadow: var(--control-shadow); }
 .player-speed { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .player-speed-menu {
   position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%);
-  z-index: 50; width: 132px; padding: 6px; border-radius: 18px;
+  z-index: 50; width: 132px; max-height: min(360px, calc(100vh - 140px)); overflow-y: auto; overscroll-behavior: contain;
+  padding: 6px; border-radius: 18px;
   background: rgb(34 36 42 / .97); border: 1px solid rgb(255 255 255 / .16);
   box-shadow: 0 12px 42px rgba(0,0,0,.5);
   display: flex; flex-direction: column; gap: 2px; animation: kf-scale-in .16s cubic-bezier(.22,1,.36,1) both;

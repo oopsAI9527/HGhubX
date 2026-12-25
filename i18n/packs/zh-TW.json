@@ -1758,6 +1758,8 @@
     "settings.filterByGroup": "依分組篩選",
     "settings.filterHlsAds": "過濾 HLS 插播廣告",
     "settings.filterHlsAdsDesc": "移除影片中短時的插播廣告片段；預設關閉，部分來源有效",
+    "settings.fixedPlaybackSpeed": "固定倍速",
+    "settings.fixedPlaybackSpeedDesc": "跨影片與重啟保持此倍速，播放時切換倍速也會同步更新",
     "settings.group": "分組",
     "settings.group.about": "更新與關於",
     "settings.group.content": "內容偏好",

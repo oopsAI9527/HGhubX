@@ -1,7 +1,7 @@
 export const HOLD_DELAY_MS = 280;
 export const DOUBLE_TAP_MS = 230;
 export const TAP_JUMP_SECS = 10;
-export const HOLD_SPEED_STEPS = [1.5, 2, 2.5, 3] as const;
+export const HOLD_SPEED_STEPS = [1.5, 2, 2.5, 3, 4, 5] as const;
 const HOLD_SPEED_NOTCH_PX = 28;
 const SPEED_REVERSAL_SLOP_PX = 6;
 const LOCK_APPROACH_PX = 22;

@@ -1758,6 +1758,8 @@
     "settings.filterByGroup": "Filter by group",
     "settings.filterHlsAds": "Filter HLS Ad Breaks",
     "settings.filterHlsAdsDesc": "Remove short ad breaks inserted into videos; off by default and only effective on some sources",
+    "settings.fixedPlaybackSpeed": "Fixed Playback Speed",
+    "settings.fixedPlaybackSpeedDesc": "Keep this speed across videos and restarts; changing speed while playing updates it too",
     "settings.group": "Group",
     "settings.group.about": "Updates & About",
     "settings.group.content": "Content Preferences",

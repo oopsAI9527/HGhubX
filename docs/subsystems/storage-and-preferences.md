@@ -62,7 +62,7 @@
 
 | 运行期键 | 旧键 | 内容 |
 | --- | --- | --- |
-| `hghubx_app_v1` | `hghub_app_v1` | 游客偏好、喜欢（`likes`/`postLikes`/`likeEpisodes`）、收藏（视频/`postFavs`）、关注、观看记录（含 `localHistory`）、收藏已知集数基线（`favEpCounts`）、搜索历史、音量（桌面端使用；移动端 `<video>` 固定 1.0 软件增益并走 `muted`）、`muted`、`muteOnStartup`、`swipeEp`、`preferHevc`、`balanceVolume`（默认关闭）、`fsIdleSecs`、`idleControlsTransparency`、`startupTab`、`ambientGlow`（默认关闭）、画面增强和强度（`enhanceMode` 默认关闭/`enhanceStrength`）、`skipIntroSecs`、`skipOutroSecs`、`hlsAdFilter`（HLS 插播广告过滤，默认关闭；启动时与切换时同步 Rust 媒体层）、`holdSlowEnabled`（旧版慢放偏好，仅保留兼容）、`oledGuard`、`hiddenPlaybackButtons`（全移动端画面控件隐藏列表，默认空，`settings` 强制过滤不可隐藏） |
+| `hghubx_app_v1` | `hghub_app_v1` | 游客偏好、喜欢（`likes`/`postLikes`/`likeEpisodes`）、收藏（视频/`postFavs`）、关注、观看记录（含 `localHistory`）、收藏已知集数基线（`favEpCounts`）、搜索历史、音量（桌面端使用；移动端 `<video>` 固定 1.0 软件增益并走 `muted`）、`muted`、`muteOnStartup`、`playbackRate`（全局固定播放倍速，`0.5×`–`5×` 预设档位，默认 `1`；跨视频/重启保持且播放器内切倍速同步更新）、`swipeEp`、`preferHevc`、`balanceVolume`（默认关闭）、`fsIdleSecs`、`idleControlsTransparency`、`startupTab`、`ambientGlow`（默认关闭）、画面增强和强度（`enhanceMode` 默认关闭/`enhanceStrength`）、`skipIntroSecs`、`skipOutroSecs`、`hlsAdFilter`（HLS 插播广告过滤，默认关闭；启动时与切换时同步 Rust 媒体层）、`holdSlowEnabled`（旧版慢放偏好，仅保留兼容）、`oledGuard`、`hiddenPlaybackButtons`（全移动端画面控件隐藏列表，默认空，`settings` 强制过滤不可隐藏） |
 | `hghubx_swipe_ep_v2` | `hghub_swipe_ep_v2` | 上下划切集的一次性迁移标记 |
 | `hghubx_theme` | `hghub_theme` | `light`/`dark`/`system` |
 | `hghubx_locale` | — | 界面语言偏好（规范 BCP-47 标签，默认 `zh-CN`；升级后本地缺包时保留不清空） |
@@ -80,7 +80,7 @@
 | `hghubx_usage_agreement` | — | 使用协议版本与签署时间 |
 | `hghubx_mobile_hold_guide_v2` | — | 移动端「播放手势」引导已读标记；更新长按调速说明仍沿用本标记，已读用户不再弹出。旧版 `hghubx_mobile_hold_guide_v1` 原样保留，不作为本版已读 |
 | `hghubx_tv_display_v1` | `hghubx.tv.display.v1` | TV 端画面过扫描边距（`{ horizontal, top, bottom }`，`0–12`，映射为 `--tv-inset-*`） |
-| `hghubx_tv_playback_v1` | `hghubx-tv-playback-v1` | TV 端连播、倍速、编码、画面增强（`pictureEnhancement`，旧记录默认关闭）、跳过片头/片尾（`skipIntroSecs`/`skipOutroSecs`，`0–600` 秒）、HLS 插播广告过滤（`hlsAdFilter`，默认关闭，同步 Rust 媒体层）与 OLED 防烧屏（`oledGuard`）偏好 |
+| `hghubx_tv_playback_v1` | `hghubx-tv-playback-v1` | TV 端连播、倍速（`0.5×`–`5×`）、编码、画面增强（`pictureEnhancement`，旧记录默认关闭）、跳过片头/片尾（`skipIntroSecs`/`skipOutroSecs`，`0–600` 秒）、HLS 插播广告过滤（`hlsAdFilter`，默认关闭，同步 Rust 媒体层）与 OLED 防烧屏（`oledGuard`）偏好 |
 | `hghubx_tv_pin_v1` | — | TV 端 4 位启动解锁 PIN 码开关与盐值摘要（不存明文密码） |
 | `hghubx_authors_cache_v1` | — | 创作者目录与关注列表本地缓存（`authorDirectory.ts`） |
 | `hghubx_discovery_cache_v1:`（前缀） | — | 发现/专题页按固定 `hghubx_discovery_cache_v1:${baseKey}` 键存 `{ scopeKey, data }`（读取校验 `${sourceId}:${lineEpoch}`，避免切线泄露旧键），内存侧 LRU 上限 16 条（`Discover.tsx`） |

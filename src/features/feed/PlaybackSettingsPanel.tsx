@@ -9,9 +9,8 @@ import { tr } from "../../shared/i18n";
 import { triggerHaptic } from "../../shared/lib/haptics";
 import { VIDEO_FITS, videoFitLabel, type VideoFit } from "../playback/videoFit";
 import type { ResolvedQualityOption } from "../playback/qualityPolicy";
+import { PLAYBACK_RATES } from "../playback/playbackRates";
 import { LanHandoffIcon } from "../settings/lan/lanIcons";
-
-const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const;
 
 type QuickTile = {
   id: string;
@@ -282,7 +281,7 @@ export function PlaybackSettingsPanel({
             </div>
             <div className="playback-setting-rates scroll-x" role="group" aria-label={tr("feed.playbackSpeed")}>
               <div className="ios-segmented-items playback-rate-pills">
-                {RATES.map(value => (
+                {PLAYBACK_RATES.map(value => (
                   <Button key={value} type="button"
                     className={`playback-rate-pill pressable${rate === value ? " is-active" : ""}`}
                     aria-pressed={rate === value} aria-label={tr("feed.speedX", value)} onClick={() => onRate(value)}>

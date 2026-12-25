@@ -34,13 +34,14 @@ import { isAmbientGlowSupported } from "../playback/AmbientGlow";
 import { isBalanceVolumeSupported } from "../playback/balanceVolume";
 import { requestAndroidNotificationPermission } from "../playback/mediaSession";
 import { isNativePipSupported } from "../playback/nativePip";
+import { PLAYBACK_RATES } from "../playback/playbackRates";
 import { PictureEnhanceSetting } from "../playback/PictureEnhanceSetting";
 import SkipIntroOutroSetting from "./SkipIntroOutroSetting";
 import DanmakuSettings from "../danmaku/DanmakuSettings";
 import IdleControlsSetting from "./IdleControlsSetting";
 import PlaybackControlSettings from "./PlaybackControlSettings";
 import { useContentPreferences } from "../../shared/model/contentPreferences";
-import { IBack, IBoltF, IBroom, IChevR, ICompress, IDesignSpec, IFileText, IFilm, IFilter, IGlobe, IHeadphones, IHeart, IHome, IInfo, ILayers, ILink, ILockF, IMoon, IPalette, IPip, IRefresh, ISearch, ISettings, IShare, ISpark, ISun, ISwatchBook, IVol, IVolMute } from "../../shared/ui/icons";
+import { IBack, IBoltF, IBroom, IChevR, IClock, ICompress, IDesignSpec, IFileText, IFilm, IFilter, IGlobe, IHeadphones, IHeart, IHome, IInfo, ILayers, ILink, ILockF, IMoon, IPalette, IPip, IRefresh, ISearch, ISettings, IShare, ISpark, ISun, ISwatchBook, IVol, IVolMute } from "../../shared/ui/icons";
 import { formatLocaleOptionSummary, getLocaleMeta, N_, tr, trDynamic, useLocale } from "../../shared/i18n";
 import LanguageSettings from "./LanguageSettings";
 import { SourceSelect } from "../../shared/ui/SourceSelect";
@@ -69,6 +70,9 @@ const DYNAMIC_COLOR_STYLE_GROUPS = [{
 }] as const;
 const DYNAMIC_COLOR_SPEC_GROUPS = [{
   options: DYNAMIC_COLOR_SPECS.map((spec) => ({ value: spec, label: spec })),
+}] as const;
+const FIXED_PLAYBACK_RATE_GROUPS = [{
+  options: PLAYBACK_RATES.map((rate) => ({ value: String(rate), label: `${rate}×` })),
 }] as const;
 
 function useDelayedUnmount(open: boolean): boolean {
@@ -145,7 +149,7 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
     dynamicColor, dynamicColorSupported, setDynamicColor,
     dynamicColorStyle, setDynamicColorStyle,
     dynamicColorSpec, setDynamicColorSpec,
-    muteOnStartup, setMuteOnStartup, preferHevc, setPreferHevc, balanceVolume, setBalanceVolume,
+    muteOnStartup, setMuteOnStartup, playbackRate, setPlaybackRate, preferHevc, setPreferHevc, balanceVolume, setBalanceVolume,
     startupTab, setStartupTab, ambientGlow, setAmbientGlow, skipIntroSecs, skipOutroSecs,
     hlsAdFilter, setHlsAdFilter,
     hiddenPlaybackButtons, oledGuard, setOledGuard, backgroundPlay, setBackgroundPlay, autoPip, setAutoPip,
@@ -411,6 +415,7 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
   const hasBalanceVolume = isBalanceVolumeSupported();
   const hasAutoPip = isNativePipSupported();
   const playbackSummary = [
+    playbackRate !== 1 && tr("feed.speedXWithValue", playbackRate),
     preferHevc && tr("feed.preferHd"),
     backgroundPlay && tr("settings.backgroundPlay"),
     autoPip && hasAutoPip && tr("settings.autoPip"),
@@ -824,6 +829,21 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
           </>)}
 
           {section("playback", playbackSummary, () => <>
+            <div className="ios-settings-row">
+              <span className="ios-setting-icon"><IClock size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[14px] text-on">{tr("settings.fixedPlaybackSpeed")}</div>
+                <div className="text-[12px] text-mut">{tr("settings.fixedPlaybackSpeedDesc")}</div>
+              </div>
+              <SourceSelect
+                inline
+                align="end"
+                label={tr("settings.fixedPlaybackSpeed")}
+                value={String(playbackRate)}
+                groups={FIXED_PLAYBACK_RATE_GROUPS}
+                onChange={(next) => setPlaybackRate(Number(next))}
+              />
+            </div>
             <div className="ios-settings-row">
               <span className="ios-setting-icon"><IVolMute size={16} /></span>
               <div className="flex-1 min-w-0">

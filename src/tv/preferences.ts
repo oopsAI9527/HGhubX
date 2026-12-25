@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
+import { normalizePlaybackRate, PLAYBACK_RATES } from "../shared/lib/playbackRates";
 
-export const TV_PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3] as const;
-const ALLOWED_TV_RATES: readonly number[] = TV_PLAYBACK_RATES;
+export const TV_PLAYBACK_RATES = PLAYBACK_RATES;
 
 type PlaybackPreferences = {
   rate: number;
@@ -15,10 +15,7 @@ type PlaybackPreferences = {
 };
 const KEY = "hghubx_tv_playback_v1";
 const LEGACY_KEY = "hghubx-tv-playback-v1";
-function normalizeRate(raw: unknown, fallback = 1): number {
-  const n = Number(raw);
-  return ALLOWED_TV_RATES.includes(n) ? n : fallback;
-}
+const normalizeRate = normalizePlaybackRate;
 function clampSkipSecs(raw: unknown): number {
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? Math.min(600, Math.round(n)) : 0;
