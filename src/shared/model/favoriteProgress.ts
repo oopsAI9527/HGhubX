@@ -53,6 +53,28 @@ export function formatWatchProgress(
   return progress.t >= 1 ? tr("common.epWithValue", progress.ep, fmtTime(progress.t)) : tr("common.ep", progress.ep);
 }
 
+/** Normalized 0..1 watch progress ratio for subtle poster progress bars. */
+export function watchProgressRatio(
+  progress: WatchProgress | undefined,
+  latestCount: number,
+  isFinished: boolean,
+): number | undefined {
+  if (!progress) return undefined;
+  if (isEpisodeFinished(progress)) {
+    if (latestCount > 1 && (!isFinished || progress.ep < latestCount)) {
+      return Math.min(1, Math.max(0.05, progress.ep / latestCount));
+    }
+    return 1;
+  }
+  if (progress.dur > 0 && progress.t >= 1) {
+    return Math.min(1, Math.max(0.05, progress.t / progress.dur));
+  }
+  if (latestCount > 1 && progress.ep > 1) {
+    return Math.min(0.96, Math.max(0.05, (progress.ep - 1) / latestCount));
+  }
+  return undefined;
+}
+
 /** Episodes still unwatched from the recorded position, regardless of finish state. */
 export function unwatchedEpisodeCount(
   detail: Detail,

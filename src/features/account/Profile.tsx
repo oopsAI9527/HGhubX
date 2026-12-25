@@ -6,7 +6,7 @@ import { api, APP_VERSION, fmt, fmtTime, isMobile, platform } from "../../shared
 import type { Detail, Post } from "../../shared/api/types";
 import {
   detailEpisodeCount, favoriteWatchState, filterFavoriteVideoIds, formatWatchProgress, resolveResumeTarget,
-  unwatchedEpisodeCount, unwatchedNewEpisodes, type FavoriteSeriesFilter, type FavoriteWatchFilter,
+  unwatchedEpisodeCount, unwatchedNewEpisodes, watchProgressRatio, type FavoriteSeriesFilter, type FavoriteWatchFilter,
 } from "../../shared/model/favoriteProgress";
 import {
   DETAIL_LOADED_EVENT,
@@ -2004,6 +2004,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
       badge={cardBadge} badgeTone={favFilter === "watching" ? "update" : "default"}
       subtitle={tagLine}
       progress={formatWatchProgress(progress, latestCount, c.is_finished)}
+      watchRatio={watchProgressRatio(progress, latestCount, c.is_finished)}
       selectionMode={selectionMode} selected={selectedFavKeySet.has(entry.key)}
       onLongPressKey={beginFavSelectionKey} onOpenKey={handleOpenFavoriteEntryKey} />;
   }, [mergedBucketsById, viewPostCache, viewVideoCache, historyById, isMultiSource, favSourceFilter, blockReason, favFilter, selectionMode, selectedFavKeySet, beginFavSelectionKey, handleOpenFavoriteEntryKey]);
@@ -2022,6 +2023,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
       badge={cardBadge} badgeTone={tab === "fav" && favFilter === "watching" ? "update" : "default"}
       subtitle={tagLine}
       progress={formatWatchProgress(progress, latestCount, c.is_finished)}
+      watchRatio={watchProgressRatio(progress, latestCount, c.is_finished)}
       selectionMode={selectionMode} selected={selectedSet.has(c.id)} onLongPressId={beginSelection}
       onOpenId={handleOpenVideoCard} />;
   }, [historyById, blockReason, tab, favFilter, selectionMode, selectedSet, beginSelection, handleOpenVideoCard]);

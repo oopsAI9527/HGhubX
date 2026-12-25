@@ -162,11 +162,11 @@ type DynamicColorWindow = Window & {
   __HG_ANDROID__?: AndroidDynamicColorBridge;
 };
 
-const DEFAULT_DARK_META_COLOR = "#121212";
-const DEFAULT_LIGHT_META_COLOR = "#eeece7";
+const DEFAULT_DARK_META_COLOR = "#07080b";
+const DEFAULT_LIGHT_META_COLOR = "#f3f5f8";
 const WHITE: Rgb = [255, 255, 255];
 const BLACK: Rgb = [0, 0, 0];
-const POSTER_FLAG_DARK_BG: Rgb = [24, 22, 20];
+const POSTER_FLAG_DARK_BG: Rgb = [10, 12, 18];
 const M3_DARK_ERROR: Rgb = [255, 180, 171];
 const M3_DARK_ON_ERROR: Rgb = [105, 0, 5];
 const M3_DARK_ERROR_CONTAINER: Rgb = [147, 0, 10];

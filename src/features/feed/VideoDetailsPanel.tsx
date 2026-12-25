@@ -2,7 +2,7 @@ import { memo, useCallback, useRef } from "react";
 import { fmt, isMobile } from "../../shared/api/api";
 import { cardIdentityKey } from "../../shared/api/cardKind";
 import type { VideoCard } from "../../shared/api/types";
-import { IClose } from "../../shared/ui/icons";
+import { IClose, IStarF } from "../../shared/ui/icons";
 import { Button, Surface } from "../../shared/ui/ios/controls";
 import { Avatar, Img } from "../../shared/ui/ui";
 import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
@@ -49,15 +49,28 @@ export default function VideoDetailsPanel({ meta, videoId, episodeCount, related
       <Button className="ios-icon-button" aria-label={tr("feed.closeVideoDetails")} onClick={onClose}><IClose size={18} /></Button>
     </div>}
     <div className="video-details-scroll scroll-y">
-      <div className="video-details-overview">
-        <Surface className="video-details-cover"><Img src={meta.cover} fallbacks={meta.cover_fallbacks} eager loadingIndicator alt={meta.title} adaptive /></Surface>
-        <div className="video-details-copy">
-          <h3 className="select-text">{meta.title}</h3>
-          <div className="video-details-stats">
-            {!!meta.score && <span className="text-amber font-bold">{tr("feed.pts", meta.score.toFixed(1))}</span>}
-            {episodeCount > 0 && <span>{tr("feed.epsTotalWithValue", episodeCount)}</span>}
+      <div className={`video-details-hero${meta.cover ? " has-backdrop" : ""}`}>
+        {meta.cover && (
+          <div className="video-details-backdrop" aria-hidden="true">
+            <Img src={meta.cover} fallbacks={meta.cover_fallbacks} eager alt="" />
           </div>
-          <div className="video-details-stats"><span>{tr("feed.like", fmt(meta.like))}</span><span>{tr("feed.favorite", fmt(meta.collect))}</span><span>{tr("feed.comments", fmt(meta.comment))}</span></div>
+        )}
+        <div className="video-details-overview">
+          <Surface className="video-details-cover"><Img src={meta.cover} fallbacks={meta.cover_fallbacks} eager loadingIndicator alt={meta.title} adaptive /></Surface>
+          <div className="video-details-copy">
+            <h3 className="select-text">{meta.title}</h3>
+            {(!!meta.score || episodeCount > 0) && (
+              <div className="video-details-badges">
+                {!!meta.score && (
+                  <span className="video-details-score-pill">
+                    <IStarF size={12} />{tr("feed.pts", meta.score.toFixed(1))}
+                  </span>
+                )}
+                {episodeCount > 0 && <span className="video-details-ep-pill">{tr("feed.epsTotalWithValue", episodeCount)}</span>}
+              </div>
+            )}
+            <div className="video-details-metrics"><span>{tr("feed.like", fmt(meta.like))}</span><span>{tr("feed.favorite", fmt(meta.collect))}</span><span>{tr("feed.comments", fmt(meta.comment))}</span></div>
+          </div>
         </div>
       </div>
 

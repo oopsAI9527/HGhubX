@@ -6,13 +6,15 @@ import { api, fmt, cover as imageCover, isMobile } from "../../shared/api/api";
 import { handleArticleClick, parseInternalVideoId, sanitizeHtml } from "../../shared/lib/html";
 import { formatTimestamp } from "../../shared/lib/time";
 import { episodeDisplayTitle } from "../../shared/lib/episodeDisplay";
+import { isEpisodeFinished } from "../../shared/model/favoriteProgress";
 import { commentText } from "./commentText";
 import type { Comment, CommentPage, Episode } from "../../shared/api/types";
-import { useAccount, useNavigationActions, usePreferences, useSourceState, useToast } from "../../shared/model/store";
+import { useAccount, useHistory, useNavigationActions, usePreferences, useSourceState, useToast } from "../../shared/model/store";
 import { copyText } from "../../shared/lib/clipboard";
 import { Avatar, Empty } from "../../shared/ui/ui";
 import { ScrollEdgeButtons } from "../../shared/ui/ScrollEdgeButtons";
-import { IClose, IComment, IHeart, ISendF } from "../../shared/ui/icons";
+import { ICheck, IClose, IComment, IHeart, IPlayF, ISendF } from "../../shared/ui/icons";
+import "../../styles/video-details.css";
 import { tr } from "../../shared/i18n";
 
 const EPISODE_CHUNK_SIZE = 50;
@@ -25,6 +27,7 @@ export function EpisodesPanel({ videoId, seasonPicker, episodes, current, onPick
   bare?: boolean;
 }) {
   const [asc, setAsc] = useState(true);
+  const history = useHistory();
   const gridRef = useRef<HTMLDivElement>(null);
   const chunkBarRef = useRef<HTMLDivElement>(null);
 
@@ -69,6 +72,31 @@ export function EpisodesPanel({ videoId, seasonPicker, episodes, current, onPick
     return asc ? source : [...source].reverse();
   }, [chunks, activeChunkId, episodes, asc]);
 
+  const historyEntry = useMemo(
+    () => history.find((item) => item.id === videoId),
+    [history, videoId],
+  );
+  const highestWatchedEp = useMemo(() => {
+    const fromHistory = historyEntry
+      ? (isEpisodeFinished(historyEntry) ? historyEntry.ep : historyEntry.ep - 1)
+      : 0;
+    return Math.max(current - 1, fromHistory);
+  }, [historyEntry, current]);
+
+  const hasNamedTitles = useMemo(() => {
+    let namedCount = 0;
+    for (const ep of list) {
+      const title = episodeDisplayTitle(ep);
+      if (!title) continue;
+      if (title.length >= 7) return true;
+      if (title.length >= 4) {
+        namedCount += 1;
+        if (namedCount >= Math.min(2, list.length)) return true;
+      }
+    }
+    return false;
+  }, [list]);
+
   useLayoutEffect(() => {
     const activeEl = gridRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
     if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
@@ -112,18 +140,37 @@ export function EpisodesPanel({ videoId, seasonPicker, episodes, current, onPick
         </div>
       )}
       <div ref={gridRef} className="flex-1 min-h-0 scroll-y px-4 pb-4">
-        <div className={isMobile ? "grid grid-cols-4 gap-2" : "desktop-episode-grid"}>
-          {list.map((e) => {
-            const title = episodeDisplayTitle(e);
-            const label = title ?? String(e.ep_num);
-            return (
-              <Button key={e.ep_num} aria-current={e.ep_num === current ? "true" : undefined} onClick={() => onPick(e.ep_num)}
-                title={title}
-                className={`inline-flex items-center justify-center min-w-0 h-10 rounded-(--r-sm) ${title ? "px-1 text-[11px]" : "text-[13px]"} font-semibold tabular-nums pressable ${e.ep_num === current ? "bg-primary text-on-primary" : "bg-s3 text-on/80"}`}>
-                <span className="min-w-0 truncate">{label}</span>
-              </Button>
-            );
-          })}
+        <div className="episode-grid-wrap">
+          <div className={hasNamedTitles ? "episode-named-grid" : (isMobile ? "grid grid-cols-4 gap-2" : "desktop-episode-grid")}>
+            {list.map((e) => {
+              const title = episodeDisplayTitle(e);
+              const isCurrent = e.ep_num === current;
+              const isWatched = !isCurrent && highestWatchedEp > 0 && e.ep_num <= highestWatchedEp;
+              if (hasNamedTitles) {
+                const cardTitle = title ?? tr("common.ep", e.ep_num);
+                return (
+                  <Button key={e.ep_num} aria-current={isCurrent ? "true" : undefined} onClick={() => onPick(e.ep_num)}
+                    title={cardTitle}
+                    className={`episode-tile is-named pressable${isCurrent ? " is-current" : isWatched ? " is-watched" : ""}`}>
+                    <span className="episode-tile-head">
+                      <span className="episode-tile-num">{String(e.ep_num).padStart(2, "0")}</span>
+                      {isCurrent ? <IPlayF size={10} className="episode-tile-icon" /> : isWatched ? <ICheck size={12} strokeWidth={2.4} className="episode-tile-icon" /> : null}
+                    </span>
+                    <span className="episode-tile-title">{cardTitle}</span>
+                  </Button>
+                );
+              }
+              const label = title ?? String(e.ep_num);
+              return (
+                <Button key={e.ep_num} aria-current={isCurrent ? "true" : undefined} onClick={() => onPick(e.ep_num)}
+                  title={title}
+                  className={`episode-tile is-compact pressable${title ? " has-short-title" : ""}${isCurrent ? " is-current" : isWatched ? " is-watched" : ""}`}>
+                  {isCurrent ? <IPlayF size={10} className="episode-tile-icon" /> : isWatched && !title ? <ICheck size={10} strokeWidth={2.5} className="episode-tile-icon" /> : null}
+                  <span className="min-w-0 truncate">{label}</span>
+                </Button>
+              );
+            })}
+          </div>
         </div>
         {!episodes.length && <div className="text-center text-[12px] text-dim py-8">{tr("feed.noEpisodes")}</div>}
       </div>
