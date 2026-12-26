@@ -1,36 +1,35 @@
-import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { VideoCard } from "../../shared/api/types";
+import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { cardIdentityKey } from "../../shared/api/cardKind";
 import { cardEpisodeLabel } from "../../shared/lib/episodeDisplay";
 import { tr } from "../../shared/i18n";
 import { Button } from "../../shared/ui/ios/controls";
 import { Img } from "../../shared/ui/ui";
 import { IChevL, IChevR, IStarF } from "../../shared/ui/icons";
-
-const MAX_HERO_ITEMS = 7;
+import { MAX_HERO_SLIDES, MIN_HERO_SLIDES, type CategoryHeroSlide } from "./categoryOverview";
 
 export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
-  items,
-  loading,
-  onOpenVideo,
+  slides,
+  showChannelLabel = false,
+  loading = false,
+  onOpenSlide,
 }: {
-  items: VideoCard[];
-  loading: boolean;
-  onOpenVideo: (v: VideoCard, list: VideoCard[]) => void;
+  slides: readonly CategoryHeroSlide[];
+  showChannelLabel?: boolean;
+  loading?: boolean;
+  onOpenSlide: (slide: CategoryHeroSlide) => void;
 }) {
-  const slides = items.slice(0, MAX_HERO_ITEMS);
-  const count = slides.length;
-  const [index, setIndex] = useState(0);
+  const visibleSlides = slides.slice(0, MAX_HERO_SLIDES);
+  const count = visibleSlides.length;
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const dragRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const suppressClickRef = useRef(false);
 
-  const scopeKey = slides.map(cardIdentityKey).join("|");
-  useEffect(() => {
-    setIndex(0);
-  }, [scopeKey]);
-
-  const safeIndex = count > 0 ? Math.min(index, count - 1) : 0;
-  const activeItem = slides[safeIndex];
+  const foundIndex = activeKey
+    ? visibleSlides.findIndex((slide) => cardIdentityKey(slide.video) === activeKey)
+    : -1;
+  const safeIndex = foundIndex >= 0 ? foundIndex : 0;
+  const activeSlide = visibleSlides[safeIndex];
+  const activeItem = activeSlide?.video;
 
   if (loading && count === 0) {
     return (
@@ -43,11 +42,16 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
     );
   }
 
-  if (count < 3 || !activeItem) return null;
+  if (count < MIN_HERO_SLIDES || !activeSlide || !activeItem) return null;
+
+  const selectIndex = (nextIndex: number) => {
+    const target = visibleSlides[nextIndex];
+    if (target) setActiveKey(cardIdentityKey(target.video));
+  };
 
   const step = (delta: -1 | 1) => {
     if (count < 2) return;
-    setIndex((prev) => (prev + delta + count) % count);
+    selectIndex((safeIndex + delta + count) % count);
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -77,13 +81,20 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
       return;
     }
     if (i === safeIndex) {
-      onOpenVideo(slides[i], items);
+      onOpenSlide(visibleSlides[i]);
     } else {
-      setIndex(i);
+      selectIndex(i);
     }
   };
 
   const epLabel = cardEpisodeLabel(activeItem);
+  const channelLabel = showChannelLabel ? activeSlide.channelLabel.trim() : "";
+  const normalizedChannel = channelLabel.toLowerCase();
+  const displayTags = (activeItem.tags ?? [])
+    .map((tag) => tag.trim())
+    .filter((tag) => tag && (!normalizedChannel || tag.toLowerCase() !== normalizedChannel))
+    .slice(0, 2);
+  const hasSub = Boolean(channelLabel || epLabel || displayTags.length);
 
   return (
     <div className="category-hero a-rise" data-category-hero="">
@@ -108,7 +119,8 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
             <IChevL size={16} />
           </Button>
         )}
-        {slides.map((item, i) => {
+        {visibleSlides.map((slide, i) => {
+          const item = slide.video;
           let diff = i - safeIndex;
           if (count >= 3) {
             if (diff > count / 2) diff -= count;
@@ -163,27 +175,28 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
       <div className="category-hero-caption">
         <Button
           type="button"
-          onClick={() => onOpenVideo(activeItem, items)}
+          onClick={() => onOpenSlide(activeSlide)}
           className="category-hero-title"
         >
           <span className="truncate">{activeItem.title}</span>
         </Button>
-        {(epLabel || activeItem.tags?.length) && (
+        {hasSub && (
           <div className="category-hero-sub">
-            {epLabel && <span>{epLabel}</span>}
-            {epLabel && activeItem.tags?.length ? <span aria-hidden="true">·</span> : null}
-            {activeItem.tags?.length ? <span className="truncate">{activeItem.tags.slice(0, 2).join(" · ")}</span> : null}
+            {channelLabel && <span className="category-hero-channel">{channelLabel}</span>}
+            {epLabel && <span className="shrink-0">{epLabel}</span>}
+            {epLabel && displayTags.length > 0 ? <span aria-hidden="true">·</span> : null}
+            {displayTags.length > 0 ? <span className="truncate">{displayTags.join(" · ")}</span> : null}
           </div>
         )}
         {count > 1 && (
           <div className="category-hero-dots" role="group" aria-label={tr("category.discover")}>
-            {slides.map((item, i) => (
+            {visibleSlides.map((slide, i) => (
               <button
-                key={cardIdentityKey(item)}
+                key={cardIdentityKey(slide.video)}
                 type="button"
-                aria-label={item.title}
+                aria-label={slide.video.title}
                 aria-current={i === safeIndex ? "true" : undefined}
-                onClick={() => setIndex(i)}
+                onClick={() => selectIndex(i)}
                 className={`category-hero-dot${i === safeIndex ? " is-active" : ""}`}
               />
             ))}

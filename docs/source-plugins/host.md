@@ -37,7 +37,7 @@
 `catalog.sorts` 时，标准版标签页、作者主页与专题详情页的排序菜单同样显示声明的选项，选中后把该 key
 分别作为 `tagVideos`、`userVideos`、`topic` 的 `sort` 传入（含默认项）；未声明时省略 `sort`。
 源可实现可选 `categories()` 返回运行时分类列表（`{ items: { id, name }[] }`）：`capabilities.catalog.categories`
-启用时标准版分类总览调用它，在频道区块前另列「全部分类」，点选某项后把该项 `id` 作为 `category` 的 `cate`
+启用时标准版分类总览调用它，并与 `manifest.catalog.shortcuts` 按归一化 `id`/`label` 去重——总分类数不超过 8 项时直接并入顶部快捷条，超过 8 项时在频道区块前另列「全部分类」展示其余项；点选某项后把该项 `id` 作为 `category` 的 `cate`
 进入已有频道页；未实现时宿主返回 `supported: false`，总览保持 manifest 频道不变。实现该方法的源无需在
 manifest 里声明分类，`categories()` 返回的条目直接作为频道键使用。
 `icon` 支持 8 个内置图标名：`clock`、`star`、`spark`、`award`、`flame`、`film`、`layers`、`trophy`（其余回退 `film`）。

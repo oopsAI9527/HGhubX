@@ -257,7 +257,7 @@ JSON 包校验要求 `capabilities.search` 为 `true`，并二选一满足：①
 | 导出方法 | 输入 | 成功响应及使用条件 |
 | --- | --- | --- |
 | `category` | `{ cate, page, size, sort, order?, jsonOnly }` | `Page<VideoCard>`；`cate` 为频道或分类键，`sort` 是 `channel.sorts` 声明的频道内分类/排序键或 `null`，`jsonOnly` 为布尔值；源声明顶层 `catalog.sorts` 时，标准版频道页另通过可选 `order` 字段传入当前选中的列表排序 key（未声明该字段或由预览/TV 入口调用时省略 `order`）。 |
-| `categories` | `{}` | `{ items: { id, name }[] }`；`id` 会作为 `category` 的 `cate` 传入，点选后进入已有频道页。未实现时宿主会标为 `supported: false`，标准版分类总览保持 manifest 频道不变；实现时分类总览在频道区块前另列「全部分类」。 |
+| `categories` | `{}` | `{ items: { id, name }[] }`；`id` 会作为 `category` 的 `cate` 传入，点选后进入已有频道页。未实现时宿主会标为 `supported: false`，标准版分类总览保持 manifest 频道不变；实现时与 `manifest.catalog.shortcuts` 去重，总分类数不超过 8 项时并入顶部快捷条，超过 8 项时在频道区块前另列「全部分类」展示溢出项。 |
 | `originalVideos` | `{ cate, page, size, sort, jsonOnly }` | `Page<VideoCard>`；由使用独立原创视频入口的目录触发，不需要站点提供该入口时可省略。 |
 | `topics` | `{}` | `{ items: TopicCard[] }`。 |
 | `topic` | `{ slug, page, size, sort? }` | `{ topic: TopicCard, videos: Page<VideoCard>, related?: TopicCard[] }`；`slug` 来自专题列表。源声明顶层 `catalog.sorts` 时，专题详情页将当前选中项（含默认项）的 key 作为 `sort` 传入；未声明时省略 `sort`。 |

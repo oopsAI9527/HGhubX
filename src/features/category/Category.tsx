@@ -18,6 +18,7 @@ import { ErrorRecoveryActions } from "../../shared/ui/ErrorRecoveryActions";
 import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
 import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
 import { CategoryHeroCarousel } from "./CategoryHeroCarousel";
+import { buildCrossChannelHero, mergeCategoryEntries, MIN_HERO_SLIDES, type CategoryHeroSlide } from "./categoryOverview";
 import { IAward, IBack, IChevR, IClock, IFilm, IFlame, ILayers, ISearch, ISpark, IStar, ITag, ITrophy, IUser } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
 import { useTabSwipe } from "../../shared/ui/hooks/useTabSwipe";
@@ -80,8 +81,11 @@ type ResolvedChannel = {
   kind: "video" | "post" | "feed";
   sorts?: readonly CatalogSort[];
   preview?: CatalogPreview;
+  iconName?: string;
   Icon: typeof IFilm;
 };
+
+const EMPTY_VIDEOS: VideoCard[] = [];
 
 const DEFAULT_PREVIEW_LIMIT = 8;
 const MAX_PREVIEW_LIMIT = 20;
@@ -161,6 +165,7 @@ const CategoryChannelSection = memo(function CategoryChannelSection({
   channel,
   channelIndex,
   preview,
+  excludeKeys,
   deferred,
   paused,
   previewScope,
@@ -176,6 +181,7 @@ const CategoryChannelSection = memo(function CategoryChannelSection({
   channel: ResolvedChannel;
   channelIndex: number;
   preview?: PreviewEntry;
+  excludeKeys?: ReadonlySet<string>;
   deferred: boolean;
   paused: boolean;
   previewScope: string;
@@ -218,6 +224,12 @@ const CategoryChannelSection = memo(function CategoryChannelSection({
   const renderVideoShelf = useCallback((visible: VideoCard[]) => (
     <ChannelVideoRowShelf label={videoShelfLabel} active={active} visible={visible} channelIndex={channelIndex} title={channel.label} push={push} />
   ), [videoShelfLabel, active, channelIndex, channel.label, push]);
+  const rawVideos = preview?.videos ?? EMPTY_VIDEOS;
+  const videoList = useMemo(() => {
+    if (!excludeKeys?.size || !rawVideos.length) return rawVideos;
+    const filtered = rawVideos.filter((v) => !excludeKeys.has(cardIdentityKey(v)));
+    return filtered.length > 0 ? filtered : rawVideos;
+  }, [rawVideos, excludeKeys]);
 
   const loadingPreview = preview?.loading !== false;
   const verification = !paused && isSiteAccessError(preview?.error) && (
@@ -244,7 +256,7 @@ const CategoryChannelSection = memo(function CategoryChannelSection({
       </section>
     );
   }
-  const list = preview?.videos || [];
+  const list = videoList;
   return (
     <section ref={setSectionRef} data-channel-shelf={channel.id} aria-label={channel.label} className={sectionClass} style={sectionStyle}>
       <ChannelHeading icon={<ChannelIcon size={18} strokeWidth={1.9} />} label={channel.label}
@@ -291,18 +303,23 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
       ch.kind === "post" ? capabilities.posts : capabilities.catalog.categories,
     );
     if (activeDeclared?.length) {
-      return activeDeclared.map((ch, idx) => ({
-        id: ch.id,
-        label: ch.label,
-        kind: ch.kind === "post" ? "post" : "video",
-        sorts: ch.sorts,
-        preview: ch.preview,
-        Icon: resolveCatalogIcon(ch.icon, ch.kind === "post" ? IFlame : idx === 0 ? IFilm : idx === 1 ? ISpark : IAward),
-      }));
+      return activeDeclared.map((ch, idx) => {
+        const fallbackIconName = ch.kind === "post" ? "flame" : idx === 0 ? "film" : idx === 1 ? "spark" : "award";
+        const iconName = ch.icon?.trim() || fallbackIconName;
+        return {
+          id: ch.id,
+          label: ch.label,
+          kind: ch.kind === "post" ? "post" : "video",
+          sorts: ch.sorts,
+          preview: ch.preview,
+          iconName,
+          Icon: resolveCatalogIcon(iconName, ch.kind === "post" ? IFlame : idx === 0 ? IFilm : idx === 1 ? ISpark : IAward),
+        };
+      });
     }
     const list: ResolvedChannel[] = [];
     if (capabilities.home) {
-      list.push({ id: "__feed__", label: tr("category.discover"), kind: "feed", Icon: IFilm });
+      list.push({ id: "__feed__", label: tr("category.discover"), kind: "feed", iconName: "film", Icon: IFilm });
     }
     return list;
   }, [declaredChannels, capabilities.posts, capabilities.catalog.categories, capabilities.home]);
@@ -515,27 +532,33 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
     else void loadPreview(block.target, channels.find(channel => channel.id === block.target));
   };
 
+  const { revision: filterRevision, blockReason } = useContentPreferences();
   const isDeferred = (key: string, preview?: PreviewEntry) => paused && (!preview || preview.loading || gate.has(key));
   const defaultPostPreview = previewFor("__posts__");
-  const heroChannel = useMemo(
-    () => channels.find((ch) => ch.kind === "video" || ch.kind === "feed"),
-    [channels],
+  const mergedEntries = useMemo(
+    () => mergeCategoryEntries(declaredShortcuts, runtimeCategories, channels),
+    [declaredShortcuts, runtimeCategories, channels],
   );
-  const heroPreview = heroChannel ? previewFor(heroChannel.id) : undefined;
-  const heroVideos = heroPreview?.videos ?? [];
-  const handleOpenHeroVideo = useCallback((v: VideoCard, list: VideoCard[]) => {
-    push(buildCardOpenPage(v, list, heroChannel?.label || tr("category.discover")));
-  }, [push, heroChannel?.label]);
-  const renderHeroCarousel = useCallback((visible: VideoCard[]) => (
-    <CategoryHeroCarousel items={visible} loading={false} onOpenVideo={handleOpenHeroVideo} />
-  ), [handleOpenHeroVideo]);
+  const hero = useMemo(() => {
+    const byChannel = previews.scope === previewScope ? previews.byChannel : undefined;
+    return buildCrossChannelHero({
+      channels,
+      getPreview: (id) => byChannel?.get(id),
+      isChannelQueued: (id) => queuedPreviewsRef.current.has(id),
+      paused,
+      isBlocked: (video) => Boolean(blockReason(video.tags)),
+    });
+  }, [channels, previews, previewScope, paused, filterRevision, blockReason]);
+  const handleOpenHeroSlide = useCallback((slide: CategoryHeroSlide) => {
+    push(buildCardOpenPage(slide.video, slide.channelVideos, slide.channelLabel || tr("category.discover")));
+  }, [push]);
   const postsChannelLabel = tr("category.posts");
   const defaultPostsChannel = useMemo<ResolvedChannel>(
-    () => ({ id: "__posts__", label: postsChannelLabel, kind: "post", Icon: IFlame }),
+    () => ({ id: "__posts__", label: postsChannelLabel, kind: "post", iconName: "flame", Icon: IFlame }),
     [postsChannelLabel],
   );
   const totalChannels = channels.length + (showDefaultPosts ? 1 : 0);
-  const shortcutCount = declaredShortcuts.length
+  const shortcutCount = mergedEntries.inlineCategories.length
     + (capabilities.catalog.topics ? 1 : 0)
     + (capabilities.catalog.tags ? 1 : 0)
     + (capabilities.catalog.authors ? 1 : 0);
@@ -577,19 +600,22 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
       )}
 
       <div ref={scrollRef} className={`flex-1 scroll-y ${isMobile ? "pb-24" : "pb-8"} pt-1`} onScroll={handleCategoryScroll}>
-        {heroChannel && heroVideos.length >= 3 && (
-          <FilteredContent items={heroVideos} scopeKey={`hero:${heroChannel.id}`}>
-            {renderHeroCarousel}
-          </FilteredContent>
+        {hero.slides.length >= MIN_HERO_SLIDES && (
+          <CategoryHeroCarousel
+            slides={hero.slides}
+            showChannelLabel={hero.multiChannel}
+            onOpenSlide={handleOpenHeroSlide}
+          />
         )}
 
         {hasShortcuts && (
           <CollectionLinks className="ios-category-links mb-5" data-count={shortcutCount}>
-            {declaredShortcuts.map((sc, idx) => {
-              const ShortcutIcon = resolveCatalogIcon(sc.icon, idx === 0 ? IClock : IStar);
+            {mergedEntries.inlineCategories.map((entry, idx) => {
+              const fallbackIcon = entry.fromRuntime ? IFilm : idx === 0 ? IClock : IStar;
+              const EntryIcon = resolveCatalogIcon(entry.icon, fallbackIcon);
               return (
-                <CollectionLink key={sc.id} icon={<ShortcutIcon size={15} />} title={sc.label}
-                  onClick={() => push({ kind: "channel", cate: sc.id, name: sc.label })} />
+                <CollectionLink key={entry.id} icon={<EntryIcon size={15} />} title={entry.label}
+                  onClick={() => push({ kind: "channel", cate: entry.id, name: entry.label })} />
               );
             })}
             {capabilities.catalog.topics && (
@@ -611,7 +637,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
           <ErrorRecoveryActions siteAccessOnly compact error={categoriesVerification}
             onRetry={loadRuntimeCategories} recoveryKey={runtimeCategoriesScope} className="mb-3 justify-start" />
         )}
-        {runtimeCategories !== null && runtimeCategories.length > 0 && (
+        {mergedEntries.overflowCategories.length > 0 && (
           <section aria-label={tr("category.allCategories")} className="mb-6 a-rise">
             <div className="ios-channel-heading">
               <span className="flex-1 min-w-0">
@@ -619,7 +645,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
               </span>
             </div>
             <div className="flex flex-wrap gap-2">
-              {runtimeCategories.map((item) => (
+              {mergedEntries.overflowCategories.map((item) => (
                 <Button key={item.id} onClick={() => push({ kind: "channel", cate: item.id, name: item.name })}
                   className="ios-filter-pill shrink-0 max-w-full">
                   <span className="truncate">{item.name}</span>
@@ -637,6 +663,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
               channel={c}
               channelIndex={ci}
               preview={preview}
+              excludeKeys={hero.pickedKeysByChannel.get(c.id)}
               deferred={isDeferred(c.id, preview)}
               paused={paused}
               previewScope={previewScope}
