@@ -91,6 +91,7 @@ export type PlayQuality = {
 export type SourcePlaybackCapabilities = {
   hls: boolean;
   mp4: boolean;
+  flv?: boolean;
   subtitles: boolean;
   qualities?: boolean;
   danmaku?: boolean;
@@ -159,6 +160,7 @@ export type PlayInfo = {
   ep?: number | string;
   ep_num?: number | string;
   duration: number;
+  isLive?: boolean;
   title: string;
   video_url: string;
   video_url_hevc?: string;

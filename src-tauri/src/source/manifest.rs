@@ -113,6 +113,8 @@ pub struct PlaybackCapabilities {
     #[serde(default)]
     pub mp4: bool,
     #[serde(default)]
+    pub flv: bool,
+    #[serde(default)]
     pub subtitles: bool,
     #[serde(default)]
     pub qualities: bool,
@@ -1594,7 +1596,7 @@ pub fn validate_package(pkg: &SourcePackage) -> Result<(), String> {
         ));
     }
     let caps = &pkg.manifest.capabilities;
-    let has_playback = caps.playback.hls || caps.playback.mp4;
+    let has_playback = caps.playback.hls || caps.playback.mp4 || caps.playback.flv;
     let offline_demo = pkg.manifest.network.origins.is_empty()
         && pkg.manifest.network.media_origins.is_empty()
         && pkg.manifest.network.publish_origins.is_empty();

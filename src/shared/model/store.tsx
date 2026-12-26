@@ -518,7 +518,7 @@ export type ResolvedSourceCapabilities = {
   search: boolean;
   catalog: { categories: boolean; topics: boolean; tags: boolean; rankings: boolean; authors: boolean };
   detail: { episodes: boolean; related: boolean; comments: boolean };
-  playback: { hls: boolean; mp4: boolean; subtitles: boolean; danmaku: boolean };
+  playback: { hls: boolean; mp4: boolean; flv: boolean; subtitles: boolean; danmaku: boolean };
   posts: boolean;
   account: boolean;
   lines: boolean;
@@ -529,7 +529,7 @@ const ALL_CAPABILITIES: ResolvedSourceCapabilities = {
   search: true,
   catalog: { categories: true, topics: true, tags: true, rankings: true, authors: true },
   detail: { episodes: true, related: true, comments: true },
-  playback: { hls: true, mp4: true, subtitles: true, danmaku: false },
+  playback: { hls: true, mp4: true, flv: true, subtitles: true, danmaku: false },
   posts: true,
   account: true,
   lines: true,
@@ -540,7 +540,7 @@ const NO_CAPABILITIES: ResolvedSourceCapabilities = {
   search: false,
   catalog: { categories: false, topics: false, tags: false, rankings: false, authors: false },
   detail: { episodes: false, related: false, comments: false },
-  playback: { hls: false, mp4: false, subtitles: false, danmaku: false },
+  playback: { hls: false, mp4: false, flv: false, subtitles: false, danmaku: false },
   posts: false,
   account: false,
   lines: false,
@@ -1066,6 +1066,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       playback: {
         hls: !!c.playback?.hls,
         mp4: !!c.playback?.mp4,
+        flv: !!c.playback?.flv,
         subtitles: !!c.playback?.subtitles,
         danmaku: !!c.playback?.danmaku,
       },

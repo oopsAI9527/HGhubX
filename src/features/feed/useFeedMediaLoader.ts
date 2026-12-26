@@ -89,8 +89,10 @@ type Args = {
   onBlocked?: (id: number) => void;
   canPlayHls: boolean;
   canPlayMp4: boolean;
+  canPlayFlv?: boolean;
   canRelated: boolean;
   preferDirect: boolean;
+  preferFlv?: boolean;
   preferHevc: boolean;
   selectedQualityId?: string | null;
   skipIntroSecs?: number;
@@ -150,7 +152,7 @@ type Args = {
 export function useFeedMediaLoader({
   active, interactiveOnOpen, mounted, mode, kind, index, effectiveVideoIds, curId, curEp, nextVideoId, episodes,
   accountScope, lineEpoch, activeSourceRev = "", browserMode, proxyRetry, setProxyRetry, setOriginEpoch, filtering, allowed, blockReason, onBlocked,
-  canPlayHls, canPlayMp4, canRelated, preferDirect, preferHevc, selectedQualityId, skipIntroSecs = 0, skipOutroSecs = 0, panel, seatedDetail, relatedKey, permissionKey,
+  canPlayHls, canPlayMp4, canPlayFlv = false, canRelated, preferDirect, preferFlv = false, preferHevc, selectedQualityId, skipIntroSecs = 0, skipOutroSecs = 0, panel, seatedDetail, relatedKey, permissionKey,
   playKey, playingKey, setPlayingKey, playUrl, paused, duration, err, setErr, setWaiting, videoRef, playbackClock,
   actionContext, playGuard, idsRef, details, detailsRef, postsRef, checkedRef, tagErrorsRef,
   playUrls, playUrlsRef, hevcUrls, relatedByVideoRef, pinnedIds,
@@ -265,7 +267,7 @@ export function useFeedMediaLoader({
   const refreshCurrentPlay = useCallback((source: "manual_refresh" | "stale_refresh" | "native_load_refresh", playWanted?: boolean, taint = false) => {
     setErr("");
     setWaiting(true);
-    if (kind !== "video" || !curId || !allowed || (!canPlayHls && !canPlayMp4)) {
+    if (kind !== "video" || !curId || !allowed || (!canPlayHls && !canPlayMp4 && !canPlayFlv)) {
       if (playUrl && videoRef.current) videoRef.current.retry();
       else setProxyRetry(value => value + 1);
       return;
@@ -277,7 +279,7 @@ export function useFeedMediaLoader({
     clearPlayQualities(playKey);
     setPlayingKey("");
     setProxyRetry(value => value + 1);
-  }, [kind, curId, allowed, canPlayHls, canPlayMp4, playUrl, videoRef, clearPlayUrl, clearPlayQualities, playKey, setErr, setWaiting, setPlayingKey, setProxyRetry]);
+  }, [kind, curId, allowed, canPlayHls, canPlayMp4, canPlayFlv, playUrl, videoRef, clearPlayUrl, clearPlayQualities, playKey, setErr, setWaiting, setPlayingKey, setProxyRetry]);
 
   const retryStream = useCallback(() => {
     autoRefreshRef.current = null;
@@ -285,7 +287,7 @@ export function useFeedMediaLoader({
   }, [refreshCurrentPlay]);
 
   const allowInteractivePlayback = (episode: number, retry: number) => {
-    if (active && kind === "video" && allowed && curId && (canPlayHls || canPlayMp4)) {
+    if (active && kind === "video" && allowed && curId && (canPlayHls || canPlayMp4 || canPlayFlv)) {
       manualInteraction.current = getAttemptKey(episode, retry);
     }
   };
@@ -304,7 +306,7 @@ export function useFeedMediaLoader({
       kind !== "video"
       || !curId
       || !allowed
-      || (!canPlayHls && !canPlayMp4)
+      || (!canPlayHls && !canPlayMp4 && !canPlayFlv)
       || !playUrlsRef.current[playKey]
       || (!nativeStartFailed && isPlayUrlFresh(playKey))
       || autoRefreshRef.current?.scope === autoRefreshScope
@@ -314,7 +316,7 @@ export function useFeedMediaLoader({
     autoRefreshRef.current = { scope: autoRefreshScope, failedAttempt: attemptKey };
     refreshCurrentPlay(nativeStartFailed ? "native_load_refresh" : "stale_refresh", undefined, true);
     return true;
-  }, [active, attemptKey, playingKey, kind, curId, allowed, canPlayHls, canPlayMp4, playUrlsRef, playKey, isPlayUrlFresh, autoRefreshScope, refreshCurrentPlay]);
+  }, [active, attemptKey, playingKey, kind, curId, allowed, canPlayHls, canPlayMp4, canPlayFlv, playUrlsRef, playKey, isPlayUrlFresh, autoRefreshScope, refreshCurrentPlay]);
 
   const markStreamHealthy = useCallback(() => {
     autoRefreshRef.current = null;
@@ -378,7 +380,7 @@ export function useFeedMediaLoader({
   }, [active, playUrl, playingKey, playKey, err, setErr, setWaiting, setProxyRetry, setOriginEpoch, clearAllPlayUrls, clearAllPlayQualities, keepOnlyPlayUrl, keepOnlyPlayQualities, setPlayingKey]);
 
   useEffect(() => {
-    if (!active || kind !== "video" || !curId || !allowed || (!canPlayHls && !canPlayMp4)) return;
+    if (!active || kind !== "video" || !curId || !allowed || (!canPlayHls && !canPlayMp4 && !canPlayFlv)) return;
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") return;
       if (!playUrlsRef.current[playKey] || isPlayUrlFresh(playKey) || isActivelyPlayingCurrent()) return;
@@ -386,7 +388,7 @@ export function useFeedMediaLoader({
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, [active, kind, curId, allowed, canPlayHls, canPlayMp4, playKey, playUrlsRef, isPlayUrlFresh, isActivelyPlayingCurrent, refreshCurrentPlay]);
+  }, [active, kind, curId, allowed, canPlayHls, canPlayMp4, canPlayFlv, playKey, playUrlsRef, isPlayUrlFresh, isActivelyPlayingCurrent, refreshCurrentPlay]);
 
   /* With filtering enabled, details are the gate: no media is requested before tags settle. */
   useEffect(() => {
@@ -434,7 +436,7 @@ export function useFeedMediaLoader({
   /* 拉播放地址 */
   useEffect(() => {
     if (currentAttempt.current?.key !== attemptKey) currentAttempt.current = null;
-    if (!active || kind !== "video" || !curId || !allowed || (!canPlayHls && !canPlayMp4)) return;
+    if (!active || kind !== "video" || !curId || !allowed || (!canPlayHls && !canPlayMp4 && !canPlayFlv)) return;
     const interactive = !document.hidden && (
       (initialInteractionPending.current && interactiveOnOpen) || manualInteraction.current === attemptKey
     );
@@ -468,7 +470,7 @@ export function useFeedMediaLoader({
         if (info?.danmaku) {
           setPlayDanmaku((prev) => ({ ...prev, [playKey]: info.danmaku! }));
         }
-        recordPlayStart(curId, curEp, info?.duration);
+        recordPlayStart(curId, curEp, info?.isLive ? 0 : info?.duration);
       })
       .catch((e) => {
         if (alive && isCurrentPlayback()) {
@@ -478,7 +480,7 @@ export function useFeedMediaLoader({
       });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, curId, curEp, attemptKey, interactiveOnOpen, allowed, requestPlay, canPlayHls, canPlayMp4]);
+  }, [active, curId, curEp, attemptKey, interactiveOnOpen, allowed, requestPlay, canPlayHls, canPlayMp4, canPlayFlv]);
 
   /* 当前集起播后按 episodes 数组顺序与有效片尾窗口预取下一集，进入预热窗口再预热下一集媒体与（含跳过片头时的）目标分片。 */
   const curEpIndex = episodes.findIndex((e) => e.ep_num === curEp);
@@ -519,7 +521,7 @@ export function useFeedMediaLoader({
     playGuard, requestPlay, putPlayUrl: putPrefetchPlayUrl, putHevcUrl,
   });
   useNextEpisodePreheat({
-    enabled: preheatReady && nextEpisodeNum !== undefined && hasFreshNextEpUrl, clock: playbackClock, duration, preferDirect,
+    enabled: preheatReady && nextEpisodeNum !== undefined && hasFreshNextEpUrl, clock: playbackClock, duration, preferDirect, preferFlv,
     nextUrl: nextEpPreheatUrl,
     scopeKey: `${accountScope}:${lineEpoch}:${proxyRetry}:${permissionKey}:${curId}:${nextEpisodeNum ?? 0}:${qualityScopeTag}`,
     skipIntroSecs, skipOutroSecs, skipOutroEnabled, preferredQualityId: selectedQualityId,

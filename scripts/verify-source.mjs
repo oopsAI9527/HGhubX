@@ -1651,6 +1651,12 @@ function assertPlaybackFormatMatchesCapabilities(manifest, pb, label = "playback
       "将 manifest.capabilities.playback.hls 设为 true，使能力声明与实际返回流格式一致",
     );
   }
+  if (allUrls.some((u) => /\.flv(?:[?#]|$)/i.test(u)) && !capPb.flv) {
+    throw new VerifyError(
+      `${label} 返回了 FLV (.flv) 播放地址，但 manifest.capabilities.playback.flv 为 false`,
+      "将 manifest.capabilities.playback.flv 设为 true，使能力声明与实际返回流格式一致",
+    );
+  }
 }
 
 function classifyPlaybackGateError(message) {

@@ -2813,6 +2813,8 @@ fn infer_mime(url: &str, ctype: Option<&str>) -> String {
         "video/quicktime".into()
     } else if ends_with_ascii_icase(path, b".OGV") {
         "video/ogg".into()
+    } else if ends_with_ascii_icase(path, b".FLV") {
+        "video/x-flv".into()
     } else {
         "application/octet-stream".into()
     }

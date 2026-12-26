@@ -35,7 +35,7 @@
 
 ## 核心方法
 
-JSON 包校验要求 `capabilities.search` 为 `true`，并二选一满足：① 视频核心（`capabilities.detail.episodes: true`，且联网源须启用 `capabilities.playback.hls` 或 `capabilities.playback.mp4`；三类网络声明均为空的离线源可不提供播放能力）；② 纯图文源（`capabilities.posts: true`，无需伪造 `detail.episodes` 或 `playback`）。能力声明通过包校验，不等于方法已实现；要在壳里走通声明的每条路径。
+JSON 包校验要求 `capabilities.search` 为 `true`，并二选一满足：① 视频核心（`capabilities.detail.episodes: true`，且联网源须启用 `capabilities.playback.hls`、`capabilities.playback.mp4` 或 `capabilities.playback.flv`；三类网络声明均为空的离线源可不提供播放能力）；② 纯图文源（`capabilities.posts: true`，无需伪造 `detail.episodes` 或 `playback`）。能力声明通过包校验，不等于方法已实现；要在壳里走通声明的每条路径。
 
 | 导出方法 | 输入 | 成功响应 |
 | --- | --- | --- |

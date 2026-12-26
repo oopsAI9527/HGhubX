@@ -285,10 +285,11 @@ export async function preheatHlsStart(
   signal: AbortSignal,
   preferDirect = false,
   options?: HlsPreheatOptions,
+  preferFlv = false,
 ): Promise<boolean> {
   if (!rawUrl || signal.aborted) return false;
-  const source = playbackSource(rawUrl, true, preferDirect);
-  if (!source.url.startsWith(`${LOCAL}/`)) return false;
+  const source = playbackSource(rawUrl, true, preferDirect, preferFlv);
+  if (source.engine === "flv" || !source.url.startsWith(`${LOCAL}/`)) return false;
 
   if (source.route.startsWith("/seg")) {
     try {
@@ -423,6 +424,7 @@ export function useNextEpisodePreheat(opts: {
   nextUrl: string;
   scopeKey: string;
   preferDirect?: boolean;
+  preferFlv?: boolean;
   active?: boolean;
   paused?: boolean;
   isBuffered?: () => boolean;
@@ -436,7 +438,7 @@ export function useNextEpisodePreheat(opts: {
   nextFeedScopeKey?: string;
 }) {
   const {
-    enabled, clock, duration, nextUrl, scopeKey, preferDirect = false,
+    enabled, clock, duration, nextUrl, scopeKey, preferDirect = false, preferFlv = false,
     active = true, paused = false, isBuffered,
     skipIntroSecs = 0, skipOutroSecs = 0, skipOutroEnabled = false,
     preferredQualityId, isNextUrlFresh,
@@ -474,7 +476,7 @@ export function useNextEpisodePreheat(opts: {
       cancelFlight();
       const controller = new AbortController();
       flightRef.current = { key, controller };
-      void preheatHlsStart(url, controller.signal, preferDirect, preheatOpts).finally(() => {
+      void preheatHlsStart(url, controller.signal, preferDirect, preheatOpts, preferFlv).finally(() => {
         if (flightRef.current?.controller === controller) flightRef.current = null;
         if (!controller.signal.aborted) rememberAttemptedKey(attemptedRef.current, key);
       });
@@ -526,6 +528,6 @@ export function useNextEpisodePreheat(opts: {
   }, [
     active, paused, enabled, clock, duration, nextUrl, scopeKey,
     safeIntro, skipIntroSecs, skipOutroSecs, skipOutroEnabled, preferredHeight,
-    nextFeedEnabled, nextFeedUrl, nextFeedScopeKey, preferDirect,
+    nextFeedEnabled, nextFeedUrl, nextFeedScopeKey, preferDirect, preferFlv,
   ]);
 }

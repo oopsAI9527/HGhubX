@@ -2693,7 +2693,7 @@ const App = memo(function App() {
         <DesktopShortcutsHost
           open={shortcutsOpen}
           onClose={handleCloseShortcuts}
-          canPlay={capabilities.playback.hls || capabilities.playback.mp4}
+          canPlay={Boolean(capabilities.playback.hls || capabilities.playback.mp4 || capabilities.playback.flv)}
           canSearch={capabilities.search}
           canComments={capabilities.detail.comments}
           canEpisodes={capabilities.detail.episodes}

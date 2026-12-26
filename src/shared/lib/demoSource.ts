@@ -14,7 +14,7 @@ export function isDemoOfflineSource(
 
 export function hasPlaybackCapability(caps?: SourceCapabilities | null): boolean {
   if (!caps) return true;
-  return Boolean(caps.playback.hls || caps.playback.mp4);
+  return Boolean(caps.playback.hls || caps.playback.mp4 || caps.playback.flv);
 }
 
 export function buildDemoOfflinePackageJson(): string {

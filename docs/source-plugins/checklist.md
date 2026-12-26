@@ -250,7 +250,7 @@ node /tmp/hghubx-sdk/scripts/pack-source.mjs --check-package ./out/com.example.m
 | `home: true` | `home({ page, size })` | 客户端「检测」默认调它，第 1 页必须返回 ≥ 1 条；翻页越界须返回 `items: []` |
 | `search: true` | `search({ q, page, size, kind })` | 必须回传 `keyword: q`；纯图文源默认接收 `kind: "post"`；混合站若在视频结果混排帖子须标注 `kind: "post"` 并启用 `posts: true`；仅当上游乱码词兜底吐热榜时加本地过滤，避免误杀演员/别名命中 |
 | `detail.episodes: true` | `detail({ id })` | 仅在线视频源必选（纯图文源可省略）；`episodes[].ep_num` 是从 1 起始的正整数集号；未知 ID 必须 `throw`，禁回退第 1 条 |
-| `playback.hls` 或 `mp4: true` | `playback({ id, ep })` | 仅在线视频源必选（纯图文源可省略）；按真实集号 `ep` 定位，越界集号必须 `throw` 禁静默夹紧；返回上游原始 `https://` 地址且 `hls`/`mp4` 开关与实际流格式一致，禁拼 `/hls` 本地前缀 |
+| `playback.hls`/`mp4`/`flv: true` | `playback({ id, ep })` | 仅在线视频源必选（纯图文源可省略）；按真实集号 `ep` 定位，越界集号必须 `throw` 禁静默夹紧；返回上游原始 `https://` 地址且 `hls`/`mp4`/`flv` 开关与实际流格式一致，禁拼 `/hls` 本地前缀 |
 | `catalog.categories: true` | `category({ cate, page, size, sort, order?, jsonOnly })`（可选 `categories()`） | 须在 `manifest.catalog.channels` 声明频道列表 `[{ id, label, icon? }]`（满足 `verify-source.mjs` 校验与频道展示）；另可实现可选 `categories()` 返回 `{ items: { id, name }[] }`，在标准版分类总览顶部额外展示「全部分类」；`category()` 只返回 `{ items, pagination }`；不支持专题须显式写 `"topics": false` |
 | `catalog.topics: true` | `topics()`、`topic({ slug, page, size })` | `TopicCard` 须有 `id`、`slug`、`title`、`cover`；`topic()` 返回 `{ topic, videos }` |
 | `catalog.tags: true` | `tags()`、`hotTags()`、`tagVideos({ tag, page, size, sort })` | `tagVideos` 收到的 `tag` 是 `TagItem.name`（显示名）而非 `slug`；`tags()` 建议填准 `video_count` |

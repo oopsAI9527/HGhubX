@@ -128,6 +128,7 @@ mod tests {
                     playback: PlaybackCapabilities {
                         hls: true,
                         mp4: true,
+                        flv: false,
                         subtitles: false,
                         qualities: false,
                         danmaku: false,

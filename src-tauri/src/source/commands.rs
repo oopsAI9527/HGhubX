@@ -1397,7 +1397,8 @@ pub async fn source_test(id: String, query: Option<String>) -> Result<SourceTest
         && !caps.home
         && !caps.detail.episodes
         && !caps.playback.hls
-        && !caps.playback.mp4;
+        && !caps.playback.mp4
+        && !caps.playback.flv;
     let search_kind = if is_posts_only { "post" } else { "video" };
     let (method, input) = if !q.is_empty() {
         ("search", json!({ "q": q, "page": 1, "size": 5, "kind": search_kind }))
@@ -2521,6 +2522,11 @@ pub(crate) fn normalize_play_info(info: &mut Value) {
     {
         if let Some(hevc) = non_empty_str(obj.get("video_url_hevc")).cloned() {
             obj.insert("video_url".into(), hevc);
+        }
+    }
+    if obj.get("isLive").is_none() {
+        if let Some(live) = obj.get("is_live").and_then(Value::as_bool) {
+            obj.insert("isLive".into(), Value::Bool(live));
         }
     }
     if let Some(clean_headers) = obj

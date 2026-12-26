@@ -1353,6 +1353,7 @@ pub(crate) fn build_maccms_package(
                 playback: PlaybackCapabilities {
                     hls: true,
                     mp4: false,
+                    flv: false,
                     subtitles: false,
                     qualities: false,
                     danmaku: false,

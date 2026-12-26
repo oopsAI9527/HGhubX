@@ -59,6 +59,7 @@ type Props = {
   content: TvContent;
   sourceKey: string;
   preferDirect?: boolean;
+  preferFlv?: boolean;
   part: string | null;
   resumeSeconds?: number;
   favorite: boolean;
@@ -242,6 +243,7 @@ export default function PlayerPage({
   content,
   sourceKey,
   preferDirect = false,
+  preferFlv = false,
   part: initialPart,
   resumeSeconds = 0,
   favorite,
@@ -431,8 +433,8 @@ export default function PlayerPage({
   };
 
   useEffect(() => {
-    if (foreground && sourceReady && !preferDirect && !blocked) preloadHls();
-  }, [foreground, sourceReady, preferDirect, blocked]);
+    if (foreground && sourceReady && !preferDirect && !preferFlv && !blocked) preloadHls();
+  }, [foreground, sourceReady, preferDirect, preferFlv, blocked]);
 
   useEffect(() => {
     mounted.current = true;
@@ -972,6 +974,7 @@ export default function PlayerPage({
             src={mediaSrc}
             fit={videoFit}
             preferDirect={preferDirect}
+            preferFlv={preferFlv}
             active={foreground}
             autoPlay={wanted.current}
             rate={rate}

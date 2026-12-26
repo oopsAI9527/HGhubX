@@ -23,6 +23,7 @@ import { tr } from "../../shared/i18n";
 type Props = {
   src: string;              // 原始 m3u8 地址
   preferDirect?: boolean;
+  preferFlv?: boolean;
   scopeKey?: string | number;
   poster?: string;          // 已处理好的封面地址（本地协议）
   autoPlay?: boolean;
@@ -105,7 +106,7 @@ function InlineSeekRow({
 }
 
 export default function Player({
-  src, preferDirect = false, scopeKey, poster, autoPlay, active = true, backgroundPlay = false, autoPip = false, muted = false, volume = 1, rate: rateProp, onRateChange, loop = false,
+  src, preferDirect = false, preferFlv = false, scopeKey, poster, autoPlay, active = true, backgroundPlay = false, autoPip = false, muted = false, volume = 1, rate: rateProp, onRateChange, loop = false,
   ambientGlow = false, pictureEnhancement, mediaMeta, balanceVolume = false, onEnded, onPlaying,
   onTogglePlay, onToggleMute, controls = true, className = "", diagnosticContext = {},
 }: Props) {
@@ -341,6 +342,7 @@ export default function Player({
             src={src}
             fit={videoFit}
             preferDirect={preferDirect}
+            preferFlv={preferFlv}
             poster={poster}
             autoPlay={!!autoPlay}
             active={active}

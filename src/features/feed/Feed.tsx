@@ -72,10 +72,10 @@ export default function Feed({
   if (shortcutsOpen) shortcutsMounted.current = true;
   const [tagSelection, setTagSelection] = useState<string[]>([]);
   const [originEpoch, setOriginEpoch] = useState(0);
-  const preferDirect = Boolean(capabilities.playback.mp4 && !capabilities.playback.hls);
-  useEffect(() => {
-    if (active && !preferDirect) preloadHls();
-  }, [active, preferDirect]);
+  const canPlayMedia = Boolean(capabilities.playback.hls || capabilities.playback.mp4 || capabilities.playback.flv);
+  const preferDirect = Boolean(capabilities.playback.mp4 && !capabilities.playback.hls && !capabilities.playback.flv);
+  const preferFlv = Boolean(capabilities.playback.flv && !capabilities.playback.hls && !capabilities.playback.mp4);
+  useEffect(() => { if (active && !preferDirect && !preferFlv) preloadHls(); }, [active, preferDirect, preferFlv]);
 
   const cacheIdsRef = useRef<number[]>(videoIds);
   const cacheIndexRef = useRef(startIndex);
@@ -159,8 +159,8 @@ export default function Feed({
   const openTag = (tag: string) => { closePanels(); push({ kind: "tag", tag, name: tag }); };
   const notifyLocked = useCallback(() => toast(tr("feed.tapButtonToUnlock"), "info", "playback-hint"), [toast]);
   const togglePlayback = useCallback(() => {
-    if (capabilities.playback.hls || capabilities.playback.mp4) videoRef.current?.toggle();
-  }, [capabilities.playback.hls, capabilities.playback.mp4]);
+    if (canPlayMedia) videoRef.current?.toggle();
+  }, [canPlayMedia]);
 
   const toggleSwipeEp = () => {
     const next = !swipeEp;
@@ -202,8 +202,8 @@ export default function Feed({
     active, interactiveOnOpen: mode === "context" && curId === videoIds[startIndex],
     mounted, mode, kind, index, effectiveVideoIds, curId, curEp, nextVideoId, episodes,
     accountScope, lineEpoch, activeSourceRev, browserMode: activeSource?.networkMode === "browser", proxyRetry, setProxyRetry, setOriginEpoch, filtering, allowed, blockReason, onBlocked,
-    canPlayHls: capabilities.playback.hls, canPlayMp4: capabilities.playback.mp4, canRelated: capabilities.detail.related,
-    preferDirect, preferHevc, selectedQualityId, skipIntroSecs: prefs.skipIntroSecs, skipOutroSecs: prefs.skipOutroSecs, panel, seatedDetail, relatedKey, permissionKey,
+    canPlayHls: capabilities.playback.hls, canPlayMp4: capabilities.playback.mp4, canPlayFlv: Boolean(capabilities.playback.flv), canRelated: capabilities.detail.related,
+    preferDirect, preferFlv, preferHevc, selectedQualityId, skipIntroSecs: prefs.skipIntroSecs, skipOutroSecs: prefs.skipOutroSecs, panel, seatedDetail, relatedKey, permissionKey,
     playKey, playingKey, setPlayingKey, playUrl: (preferHevc && hevcUrl ? hevcUrl : mainUrl), paused, duration, err, setErr, setWaiting, videoRef, playbackClock,
     actionContext, playGuard, idsRef, details, detailsRef, postsRef, checkedRef, tagErrorsRef,
     playUrls, playUrlsRef, hevcUrls, relatedByVideoRef, pinnedIds,
@@ -299,10 +299,10 @@ export default function Feed({
 
   /* 切换条目/集数时重置播放状态 */
   useEffect(() => {
-    setDuration(0); setErr(""); setWaiting(kind === "video" && (capabilities.playback.hls || capabilities.playback.mp4)); setPaused(false);
+    setDuration(0); setErr(""); setWaiting(kind === "video" && canPlayMedia); setPaused(false);
     setPlayingKey(""); setQuickMenu(null);
     playbackClock.publish(0);
-  }, [playKey, kind, playbackClock, capabilities.playback.hls, capabilities.playback.mp4]);
+  }, [playKey, kind, playbackClock, canPlayMedia]);
 
   /* 音量/静音同步（移动端未手调前固定 1.0 增益，横屏右滑调音量后实时同步） */
   const effectiveVolume = landscapeGestures.effectiveVolume;
@@ -312,7 +312,6 @@ export default function Feed({
   useEffect(() => { videoRef.current?.rate(effRate); }, [effRate, playKey]);
 
   /* 键盘（面板打开时仍保留播控与面板切换快捷键） */
-  const canPlayMedia = capabilities.playback.hls || capabilities.playback.mp4;
   useFeedKeyboard({
     active, allowed, controlsLocked, showHoldGuide, tagMenu, searching, shortcutsOpen, setShortcutsOpen,
     isDesktop, mode, kind, hasVideoUrl: Boolean(post?.video_url), canPlay: canPlayMedia,
@@ -394,7 +393,7 @@ export default function Feed({
       muted={muted} onToggleMuted={() => setMuted(value => !value)}
       onLock={kind === "video" || post?.video_url ? lockControls : undefined}
       onOpenMore={() => setPanel("more")}
-      playbackDisabled={kind === "video" && !capabilities.playback.hls && !capabilities.playback.mp4}
+      playbackDisabled={kind === "video" && !canPlayMedia}
       searchLabel={kind === "post" ? tr("feed.searchPosts") : tr("feed.searchVideos")}
       onSearch={mode === "context" && capabilities.search ? () => { closePanels(); setSearching(true); } : undefined}
     />
@@ -443,7 +442,7 @@ export default function Feed({
                     {keepVideoSurface && (
                       /* 老 WebView 不认识 inset 简写；四边写法保证缩放舞台铺满（#138）。 */
                       <div ref={zoomStageRef} style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, transform: isDesktop || (activeZoom.s === 1 && activeZoom.x === 0 && activeZoom.y === 0) ? undefined : `translate3d(${activeZoom.x}px, ${activeZoom.y}px, 0) scale(${activeZoom.s})`, transformOrigin: "center center", transition: isDesktop || pinchRef.current || zoom.g ? "none" : "transform .18s ease-out" }}>
-                        <VideoSurface ref={videoRef} src={playUrl} preferDirect={preferDirect} poster={posterUrl} autoPlay active={mediaActive} reportPortraitDock={isDesktop} backgroundPlay={prefs.backgroundPlay} muted={muted} balanceVolume={prefs.balanceVolume}
+                        <VideoSurface ref={videoRef} src={playUrl} preferDirect={preferDirect} preferFlv={preferFlv} poster={posterUrl} autoPlay active={mediaActive} reportPortraitDock={isDesktop} backgroundPlay={prefs.backgroundPlay} muted={muted} balanceVolume={prefs.balanceVolume}
                           hlsLevel={quality.plan.hlsLevel} onHlsLevelsChange={quality.setHlsLevels}
                           pictureEnhancement={pictureEnhancement} srTestOptions={srTestOptions} danmaku={danmaku.canvasProps} onToast={toast}
                           skipTiming={kind === "video" ? (nextEpisodeNum !== undefined ? "both" : "intro") : undefined}

@@ -32,6 +32,7 @@ mod media_cenc;
 mod media_decrypt;
 mod media_dns;
 mod media_fetch;
+mod media_flv;
 mod media_prefetch;
 mod media_range;
 mod media_referer;
@@ -1005,6 +1006,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             api::platform::app_boot,
             media_http_origin,
+            media_flv::media_flv_open,
+            media_flv::media_flv_close,
             media_stats::media_rx_bytes,
             set_back_intercept,
             system_theme,

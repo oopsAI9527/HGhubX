@@ -628,11 +628,11 @@ export function validateSourcePackage(pkg) {
   const caps = bools(manifest.capabilities, "manifest.capabilities", ["home", "search", "posts", "account", "lines"]);
   bools(caps.catalog, "manifest.capabilities.catalog", ["categories", "tags", "rankings", "authors"], ["topics"]);
   const detail = bools(caps.detail, "manifest.capabilities.detail", ["episodes", "related", "comments"]);
-  const playback = bools(caps.playback, "manifest.capabilities.playback", ["hls", "mp4", "subtitles"]);
+  const playback = bools(caps.playback, "manifest.capabilities.playback", ["hls", "mp4", "subtitles"], ["flv"]);
   if (caps.search !== true) fail("manifest.capabilities.search", "必须启用核心搜索能力");
-  const hasVideoCore = detail.episodes === true && (!hasNetwork || playback.hls === true || playback.mp4 === true);
+  const hasVideoCore = detail.episodes === true && (!hasNetwork || playback.hls === true || playback.mp4 === true || playback.flv === true);
   if (!hasVideoCore && caps.posts !== true) {
-    fail("manifest.capabilities", "联网源必须启用 detail.episodes + playback（hls/mp4），或启用 posts");
+    fail("manifest.capabilities", "联网源必须启用 detail.episodes + playback（hls/mp4/flv），或启用 posts");
   }
 
   const code = string(pkg.code, "code");

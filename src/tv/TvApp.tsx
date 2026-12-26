@@ -138,6 +138,7 @@ function PlayerRoute({
   sourceKey,
   onSeason,
   preferDirect,
+  preferFlv,
   part,
   resumeSeconds,
   rate,
@@ -154,6 +155,7 @@ function PlayerRoute({
   sourceKey: string;
   onSeason: (content: TvContent) => void;
   preferDirect: boolean;
+  preferFlv?: boolean;
   part: string | null;
   resumeSeconds: number;
   rate: number;
@@ -173,6 +175,7 @@ function PlayerRoute({
       sourceKey={sourceKey}
       onSeason={onSeason}
       preferDirect={preferDirect}
+      preferFlv={preferFlv}
       part={part}
       resumeSeconds={resumeSeconds}
       favorite={favorite}
@@ -511,7 +514,8 @@ export default function TvApp(){
             content={current.content}
             sourceKey={tv.sourceKey}
             onSeason={switchSeason}
-            preferDirect={Boolean(activeSource?.capabilities.playback.mp4 && !activeSource?.capabilities.playback.hls)}
+            preferDirect={Boolean(activeSource?.capabilities.playback.mp4 && !activeSource?.capabilities.playback.hls && !activeSource?.capabilities.playback.flv)}
+            preferFlv={Boolean(activeSource?.capabilities.playback.flv && !activeSource?.capabilities.playback.hls && !activeSource?.capabilities.playback.mp4)}
             part={current.part}
             resumeSeconds={current.seconds}
             rate={playback.rate}

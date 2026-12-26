@@ -2,11 +2,34 @@ import { invoke } from "@tauri-apps/api/core";
 import { isLinuxWebKit, LOCAL, platform, playlist } from "../../shared/api/api";
 import { tr } from "../../shared/i18n";
 
-type PlaybackSource = { engine: "hls.js" | "native"; url: string; route: string };
+type PlaybackSource = { engine: "hls.js" | "flv" | "native"; url: string; route: string };
 
 const DIRECT_MEDIA_EXT_RE = /\.(?:mp4|m4v|webm|mov|ogv)$/i;
 const DIRECT_MEDIA_MIME_RE = /(?:^|[^a-z])video[_/](?:mp4|webm|quicktime|ogg|x-matroska)(?:$|[^a-z])/i;
+const FLV_MEDIA_EXT_RE = /\.flv$/i;
+const FLV_MEDIA_MIME_RE = /(?:^|[^a-z])(?:video[_/])?x-flv(?:$|[^a-z])/i;
 const HLS_PLAYLIST_EXT_RE = /\.(?:m3u8|m3u)$/i;
+
+/**
+ * Determine whether a stream URL is an HTTP-FLV live/media stream.
+ */
+export function isFlvMediaUrl(src: string, preferFlv = false): boolean {
+  try {
+    const parsed = new URL(src);
+    if (parsed.href.startsWith(`${LOCAL}/`)) {
+      return parsed.pathname === "/flv";
+    }
+    if (HLS_PLAYLIST_EXT_RE.test(parsed.pathname) || DIRECT_MEDIA_EXT_RE.test(parsed.pathname)) return false;
+    if (FLV_MEDIA_EXT_RE.test(parsed.pathname)) return true;
+    const mimeHint = parsed.searchParams.get("mime_type") || parsed.searchParams.get("mime") || parsed.searchParams.get("content_type");
+    if (mimeHint && FLV_MEDIA_MIME_RE.test(mimeHint)) return true;
+    const fmtHint = parsed.searchParams.get("format") || parsed.searchParams.get("type");
+    if (fmtHint && /^flv$/i.test(fmtHint.trim())) return true;
+    return preferFlv;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Determine whether a stream URL should bypass HLS/hls.js and play directly via
@@ -29,7 +52,7 @@ export function isDirectMediaUrl(src: string, preferDirect = false): boolean {
 }
 
 /** Only our own media routes carry a wrapped upstream URL. An upstream ?u= is opaque. */
-export function playbackSource(src: string, hlsSupported: boolean, preferDirect = false): PlaybackSource {
+export function playbackSource(src: string, hlsSupported: boolean, preferDirect = false, preferFlv = false): PlaybackSource {
   let route = "";
   let direct = false;
   try {
@@ -40,6 +63,13 @@ export function playbackSource(src: string, hlsSupported: boolean, preferDirect 
     }
   } catch { /* An unwrapped source is passed intact to the local media route. */ }
   if (!route) {
+    if (isFlvMediaUrl(src, preferFlv)) {
+      if (hlsSupported) {
+        return { engine: "flv", url: src, route: "/flv" };
+      }
+      const url = `${LOCAL}/seg?u=${encodeURIComponent(src)}`;
+      return { engine: "native", url, route: url.slice(LOCAL.length) };
+    }
     direct = isDirectMediaUrl(src, preferDirect);
     const url = direct ? `${LOCAL}/seg?u=${encodeURIComponent(src)}` : playlist(src);
     route = url.slice(LOCAL.length);

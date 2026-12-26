@@ -96,6 +96,25 @@ function classifyProxyMediaError(proxyError?: string): string | null {
   return null;
 }
 
+export function flvErrorMessage(code?: string, status?: number): string {
+  const fromProxy = classifyProxyMediaError(code);
+  if (fromProxy) return fromProxy;
+  if (typeof status === "number" && status !== 502) {
+    const byStatus = mediaHttpMessage(status);
+    if (byStatus) return byStatus;
+  }
+  if (code === "MEDIA_CODEC") {
+    return formatErrorWithCode(tr("player.mediaCodecUnsupported"), "MEDIA_CODEC");
+  }
+  if (code === "MEDIA_DECODE") {
+    return formatErrorWithCode(tr("player.videoDecodingErrorPleaseRetry"), "MEDIA_DECODE");
+  }
+  if (code === "MEDIA_TIMEOUT" || code === "NET_TIMEOUT") {
+    return formatErrorWithCode(tr("player.mediaSourceTimedOutPossibleRegion"), "MEDIA_TIMEOUT");
+  }
+  return formatErrorWithCode(tr("player.videoNetworkErrorCheckLineOr"), "MEDIA_NET");
+}
+
 export function hlsErrorMessage(type: string, code?: number, details?: string, proxyError?: string): string {
   const fromProxy = classifyProxyMediaError(proxyError);
   if (fromProxy) return fromProxy;

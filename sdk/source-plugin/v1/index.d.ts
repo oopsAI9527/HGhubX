@@ -176,8 +176,8 @@ export interface SourceCapabilities {
   catalog?: { categories?: boolean; topics?: boolean; tags?: boolean; rankings?: boolean; authors?: boolean };
   /** 在线视频源须启用 `detail.episodes: true` 与至少一种播放格式；纯图文源只需 `search: true` 与 `posts: true`，无需伪造 `detail.episodes` 或 `playback`。 */
   detail?: { episodes?: boolean; related?: boolean; comments?: boolean };
-  /** 联网视频源至少要支持 hls、mp4 之一；纯图文源可省略或全置 false；qualities 表示源会返回动态多档画质列表；subtitles 为保留字段，当前暂未启用。 */
-  playback?: { hls?: boolean; mp4?: boolean; subtitles?: boolean; qualities?: boolean };
+  /** 联网视频源至少要支持 hls、mp4、flv 之一；纯图文源可省略或全置 false；qualities 表示源会返回动态多档画质列表；subtitles 为保留字段，当前暂未启用。 */
+  playback?: { hls?: boolean; mp4?: boolean; flv?: boolean; subtitles?: boolean; qualities?: boolean };
   posts?: boolean;
   account?: boolean;
   lines?: boolean;
@@ -787,8 +787,10 @@ export interface SourcePlayback {
   id: SourceId | string;
   ep?: number | string;
   ep_num?: number | string;
-  /** 视频时长（秒）；未知时建议返回 0。 */
+  /** 视频时长（秒）；未知或直播时建议返回 0。 */
   duration?: number;
+  /** 可选；标记当前流为直播流（如 HTTP-FLV 直播）。 */
+  isLive?: boolean;
   title: string;
   /** 可播放时必须有非空上游 HTTPS 地址（勿写本地协议前缀）；也可经 video_url_hevc、streams.main / streams.hevc、qualities 或内联 playlist 返回。 */
   video_url?: string;

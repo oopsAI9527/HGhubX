@@ -1517,6 +1517,7 @@ async function main() {
   const recommendedCapabilities = ["home", "search", "detail.episodes"];
   if (streamProbe?.type === "hls") recommendedCapabilities.push("playback.hls");
   else if (streamProbe?.type === "mp4") recommendedCapabilities.push("playback.mp4");
+  else if (streamProbe?.type === "flv") recommendedCapabilities.push("playback.flv");
   else recommendedCapabilities.push("playback.hls");
 
   const report = {

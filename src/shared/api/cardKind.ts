@@ -21,7 +21,8 @@ export function isPostsOnlyCapabilities(caps?: SourceCapabilities | null): boole
     && !caps.home
     && !caps.detail.episodes
     && !caps.playback.hls
-    && !caps.playback.mp4,
+    && !caps.playback.mp4
+    && !caps.playback.flv,
   );
 }
 
