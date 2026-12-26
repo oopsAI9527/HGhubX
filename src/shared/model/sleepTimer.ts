@@ -120,16 +120,21 @@ function fireSleepTimer(reason: "countdown" | "episode") {
   }
 }
 
+/** A background WebView can wake for a transport command before its deferred timer tick. */
+export function consumeExpiredSleepTimer(now = Date.now()): boolean {
+  if (snapshot.mode !== "countdown" || snapshot.endsAt === null || now < snapshot.endsAt) return false;
+  fireSleepTimer("countdown");
+  return true;
+}
+
 function tick() {
   if (snapshot.mode !== "countdown" || snapshot.endsAt === null) {
     stopTicker();
     return;
   }
-  const remainingMs = Math.max(0, snapshot.endsAt - Date.now());
-  if (remainingMs <= 0) {
-    fireSleepTimer("countdown");
-    return;
-  }
+  const now = Date.now();
+  if (consumeExpiredSleepTimer(now)) return;
+  const remainingMs = snapshot.endsAt - now;
   if (!warned && snapshot.durationMinutes >= 1 && remainingMs <= WARNING_THRESHOLD_MS) {
     warned = true;
     if (typeof window !== "undefined") {

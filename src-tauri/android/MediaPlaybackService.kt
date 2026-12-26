@@ -50,6 +50,7 @@ class MediaPlaybackService : Service() {
     val canPrev: Boolean,
     val canNext: Boolean,
     val backgroundPlay: Boolean,
+    val resumeAvailable: Boolean,
     val artworkKey: String,
     val artworkBase64: String,
     val channelLabel: String,
@@ -69,7 +70,7 @@ class MediaPlaybackService : Service() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var mediaSession: MediaSession? = null
   private var notificationManager: NotificationManager? = null
-  private var noisyReceiverRegistered = false
+  private var playbackReceiverRegistered = false
   private var isForeground = false
   private var destroyed = false
   private var currentState: MediaSessionState? = null
@@ -110,17 +111,26 @@ class MediaPlaybackService : Service() {
   // Registering a second AUDIOFOCUS_GAIN client here causes Android MediaFocusControl to evict
   // WebView (or this service when unmuting) with AUDIOFOCUS_LOSS (-1), silently pausing playback.
   // Keep ACTION_AUDIO_BECOMING_NOISY so unplugging headphones/Bluetooth still pauses cleanly.
-  private val noisyReceiver = object : BroadcastReceiver() {
+  private val playbackReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
-      if (destroyed || intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
-      if (currentState?.playing == true) {
-        dispatchAction("pause")
+      if (destroyed) return
+      val state = currentState ?: return
+      when (intent?.action) {
+        AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+          // A route change must also cancel a pending background recovery.
+          if (state.playing || (state.backgroundPlay && !state.resumeAvailable)) dispatchAction("pause")
+        }
+        Intent.ACTION_SCREEN_OFF -> {
+          // Home may have stopped the Activity long before the display turns off.
+          if (state.backgroundPlay && !state.resumeAvailable) dispatchAction("screen_off")
+        }
       }
     }
   }
 
   private val sessionCallback = object : MediaSession.Callback() {
     override fun onPlay() {
+      prepareResume()
       dispatchAction("play")
     }
 
@@ -167,16 +177,18 @@ class MediaPlaybackService : Service() {
     mediaSession = session
 
     try {
-      val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+      val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY).apply {
+        addAction(Intent.ACTION_SCREEN_OFF)
+      }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        registerReceiver(playbackReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
       } else {
         @Suppress("DEPRECATION")
-        registerReceiver(noisyReceiver, filter)
+        registerReceiver(playbackReceiver, filter)
       }
-      noisyReceiverRegistered = true
+      playbackReceiverRegistered = true
     } catch (_: Throwable) {
-      noisyReceiverRegistered = false
+      playbackReceiverRegistered = false
     }
 
     synchronized(lock) {
@@ -190,8 +202,8 @@ class MediaPlaybackService : Service() {
     val foregroundStart = intent?.getBooleanExtra(EXTRA_FOREGROUND_START, false) == true
     when (intent?.action) {
       ACTION_PLAY -> {
+        prepareResume(foregroundStart)
         dispatchAction("play")
-        if (foregroundStart) ensureForegroundSatisfaction()
         return START_NOT_STICKY
       }
       ACTION_PAUSE -> {
@@ -200,8 +212,8 @@ class MediaPlaybackService : Service() {
         return START_NOT_STICKY
       }
       ACTION_TOGGLE -> {
+        prepareResume(foregroundStart)
         dispatchAction("toggle")
-        if (foregroundStart) ensureForegroundSatisfaction()
         return START_NOT_STICKY
       }
       ACTION_NEXT -> {
@@ -248,10 +260,10 @@ class MediaPlaybackService : Service() {
         activeService = null
       }
     }
-    if (noisyReceiverRegistered) {
-      noisyReceiverRegistered = false
+    if (playbackReceiverRegistered) {
+      playbackReceiverRegistered = false
       try {
-        unregisterReceiver(noisyReceiver)
+        unregisterReceiver(playbackReceiver)
       } catch (_: Throwable) {}
     }
     stopForegroundCompat(removeNotification = true)
@@ -274,6 +286,19 @@ class MediaPlaybackService : Service() {
     super.onDestroy()
   }
 
+  // Session callbacks (including Bluetooth) need the same promotion as notification actions
+  // before WebView requests audio focus. Keep the pause deadline if playback never starts.
+  private fun prepareResume(foregroundStart: Boolean = false) {
+    val state = currentState
+    if (foregroundStart || (!isForeground && state?.resumeAvailable == true)) {
+      ensureForegroundSatisfaction()
+    }
+    if (isForeground && state?.playing == false) {
+      mainHandler.removeCallbacks(demoteForegroundRunnable)
+      mainHandler.postDelayed(demoteForegroundRunnable, FOREGROUND_DEMOTE_GRACE_MS)
+    }
+  }
+
   private fun ensureForegroundSatisfaction() {
     val state = currentState ?: synchronized(lock) { pendingState }
     val notification = if (state != null) buildNotification(state) else buildFallbackNotification()
@@ -287,6 +312,11 @@ class MediaPlaybackService : Service() {
     forcePosition: Boolean = false,
   ) {
     if (destroyed) return
+    // Only a change of pause policy may restart this deadline. Position/artwork updates must not.
+    if (pausedTeardownScheduled && currentState?.resumeAvailable != state.resumeAvailable) {
+      mainHandler.removeCallbacks(pausedTeardownRunnable)
+      pausedTeardownScheduled = false
+    }
     currentState = state
 
     if (state.artworkKey.isEmpty()) {
@@ -370,7 +400,8 @@ class MediaPlaybackService : Service() {
       if (!pausedTeardownScheduled) {
         pausedTeardownScheduled = true
         mainHandler.removeCallbacks(pausedTeardownRunnable)
-        mainHandler.postDelayed(pausedTeardownRunnable, PAUSED_SESSION_TEARDOWN_MS)
+        val timeout = if (state.resumeAvailable) BACKGROUND_CONTROLS_MS else PAUSED_SESSION_TEARDOWN_MS
+        mainHandler.postDelayed(pausedTeardownRunnable, timeout)
       }
     }
   }
@@ -417,7 +448,7 @@ class MediaPlaybackService : Service() {
       PlaybackState.ACTION_PAUSE or
       PlaybackState.ACTION_PLAY_PAUSE or
       PlaybackState.ACTION_STOP
-    if (state.durationMs > 0L) {
+    if (!state.resumeAvailable && state.durationMs > 0L) {
       actions = actions or PlaybackState.ACTION_SEEK_TO
     }
     if (state.canPrev) {
@@ -702,6 +733,7 @@ class MediaPlaybackService : Service() {
     private const val DEFAULT_SEEK_STEP_MS = 10_000L
     private const val FOREGROUND_DEMOTE_GRACE_MS = 4_000L
     private const val PAUSED_SESSION_TEARDOWN_MS = 10_000L
+    private const val BACKGROUND_CONTROLS_MS = 120_000L
     private const val POSITION_DRIFT_THRESHOLD_MS = 1_500L
     private const val PAUSED_POSITION_DRIFT_THRESHOLD_MS = 500L
     private const val DEFAULT_CHANNEL_LABEL = "Playback Controls"
@@ -961,6 +993,7 @@ class MediaPlaybackService : Service() {
             canPrev = canPrev,
             canNext = canNext,
             backgroundPlay = backgroundPlay,
+            resumeAvailable = backgroundPlay && !playing && obj.optBoolean("resumeAvailable", false),
             artworkKey = artworkKey,
             artworkBase64 = artworkBase64,
             channelLabel = channelLabel,

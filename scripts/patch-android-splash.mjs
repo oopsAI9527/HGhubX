@@ -712,15 +712,18 @@ class MainActivity : TauriActivity() {
 
   private fun scheduleBackgroundResume() {
     val token = ++bgResumeToken
-    for (delay in longArrayOf(80L, 260L)) {
+    val startedAt = SystemClock.elapsedRealtime()
+    for (delay in longArrayOf(80L, 260L, 800L, 1800L)) {
       mainHandler.postDelayed({
         if (token != bgResumeToken || isFinishing || isDestroyed) return@postDelayed
         val inPip = inNativePip || (::pipHelper.isInitialized && pipHelper.isInPipMode(this))
         if (!backgroundPlayActive || inPip || lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
           return@postDelayed
         }
-        val wv = currentWebView() ?: return@postDelayed
-        wakeMainWebView(wv)
+        // Never replay stale callbacks after deep sleep or compete with calls/other media.
+        if (SystemClock.elapsedRealtime() - startedAt > 2500L) return@postDelayed
+        val audio = getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return@postDelayed
+        if (audio.mode != android.media.AudioManager.MODE_NORMAL || audio.isMusicActive) return@postDelayed
         dispatchMediaAction("bg_resume", null, null)
       }, delay)
     }
@@ -729,6 +732,13 @@ class MainActivity : TauriActivity() {
   private fun dispatchMediaAction(action: String, positionMs: Long?, deltaMs: Long?) {
     runOnUiThread {
       if (isFinishing || isDestroyed) return@runOnUiThread
+      if (action == "screen_off") {
+        if (backgroundPlayActive && !inNativePip && !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+          scheduleBackgroundResume()
+        }
+        return@runOnUiThread
+      }
+      if (action == "pause" || action == "stop" || action == "toggle") ++bgResumeToken
       val wv = currentWebView() ?: return@runOnUiThread
       val inPip = inNativePip || (::pipHelper.isInitialized && pipHelper.isInPipMode(this))
       if ((backgroundPlayActive || inPip || action == "play" || action == "toggle") &&
@@ -2022,6 +2032,7 @@ class MainActivity : TauriActivity() {
   }
   // Also accept projects already generated with previous versions of this bridge.
   const previousPatchedHashes = new Set([
+    "b09ed13318fa4c0fd3675364b791d18f7943b19929f9062e06c1fd11e8ae5d15",
     "9c299f3708da366bd7b17fe181ff77a213ace1a66af1a244ca5122944fd00d7e",
     "52a0435284e8cd76196b4e73ab2f8394f041675f7736af31e6c083aae4e72c31",
     "fd5f83e7377db5344964105d5a5eeaf332c598080ac1820c07e596c65b9f60e4",
