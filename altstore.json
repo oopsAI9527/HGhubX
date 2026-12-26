@@ -18,6 +18,14 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "3.10.0",
+          "date": "2026-12-26",
+          "size": 8290643,
+          "downloadURL": "https://github.com/zxsos/HGhubX/releases/download/v3.10.0/HGhubX_3.10.0_ios.ipa",
+          "localizedDescription": "HGhubX 3.10.0",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "3.9.3",
           "date": "2026-12-23",
           "size": 8208212,
