@@ -120,7 +120,7 @@ function TvConnection({ browser }: { browser: LibraryBrowser }) {
             onClick={() => { if (draft.kind !== value) reset(value); }}>{tr(label)}</button>
         ))}
       </div>
-      <p className="tv-lan-muted">{tr("library.policy")}</p>
+      <p className="tv-lan-muted">{editing ? tr("library.replaceHint") : tr("library.policy")}</p>
       <div className="tv-library-rows" data-tv-region="library-fields" data-tv-columns="1">
         <button data-tv-focus="library-serverName" disabled={busy} onClick={() => setField("serverName")}>
           {tr("library.serverName")}<small>{serverName}</small><IChevR size={18} />

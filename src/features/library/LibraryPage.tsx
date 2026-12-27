@@ -45,7 +45,7 @@ function ConnectionForm({ browser }: { browser: LibraryBrowser }) {
         <span className="text-sm text-on">{tr("library.saveConnect")}</span>
         <Toggle label={tr("library.saveConnect")} on={browser.saveEnabled} disabled={busy || !!browser.editing} onChange={browser.setSaveEnabled} />
       </div>
-      <p className="text-xs text-mut">{tr(browser.editing ? "library.replaceHint" : "library.policy")}</p>
+      <p className="text-xs text-mut">{browser.editing ? tr("library.replaceHint") : tr("library.policy")}</p>
       {error && <p role="alert" className="text-sm text-danger">{tr(error)}</p>}
       <Button variant="primary" type="submit" className="min-h-11 rounded-(--r-ctl) font-semibold"
         disabled={busy} aria-busy={busy}>
@@ -77,7 +77,7 @@ function DirectoryList({ browser }: { browser: LibraryBrowser }) {
   const rows = current.items.map((item, index) => ({ item, index }))
     .filter(({ item }) => !term || item.title.toLowerCase().includes(term));
   return (
-    <div ref={list} className="grid min-w-0 grid-cols-1 gap-3">
+    <div ref={list} role="region" aria-label={tr("library.browse")} className="grid min-w-0 grid-cols-1 gap-3">
       {count > 0 && <Input type="search" value={query} onChange={e => setQuery(e.target.value)}
         aria-label={tr("library.searchLoaded")} placeholder={tr("library.searchLoaded")}
         className="min-h-11 w-full min-w-0 rounded-(--r-ctl) bg-s2 px-3 text-[16px]" />}
