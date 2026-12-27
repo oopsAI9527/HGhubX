@@ -287,12 +287,12 @@ export default memo(function HomePage({ onOpen, active = true }: { onOpen: (cont
 
   return (
     <>
-      <header className="tv-page-heading tv-home-heading" data-tv-region="home-actions">
-        <h1>{tr("nav.home")}</h1>
+      <div className="tv-home-heading" data-tv-region="home-actions">
+        <header className="tv-page-heading"><h1>{tr("nav.home")}</h1></header>
         <button data-tv-focus="home-media-library" aria-haspopup="dialog" onClick={() => setLibraryOpen(true)}>
           <ILayers size={20} />{tr("library.title")}
         </button>
-      </header>
+      </div>
       {active && libraryOpen && <TvLibraryDialog key={sourceKey} onClose={() => setLibraryOpen(false)} />}
       <HomeSpotlight store={spotlightStore} spotlightMap={spotlightMap} defaultSpotlight={defaultSpotlight} />
       {canHome && (busy || error || visibleRows.length === 0) && (

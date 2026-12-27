@@ -71,3 +71,5 @@
   font-weight: normal;
   opacity: .8;
 }
+.tv-home-heading { padding-right: 14.5rem; }
+.tv-home-heading > .tv-page-heading { padding-right: 0; }
