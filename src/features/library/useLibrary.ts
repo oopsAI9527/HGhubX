@@ -1,3 +1,4 @@
+import { clearLibraryArtwork } from "./imageCache";
 import { labelLibrary, selectedLibrary, selectLibrary } from "../../shared/model/librarySource";
 import { drainProgress, playbackInfo, type PlaybackInfo } from "./progress";
 import { invoke } from "@tauri-apps/api/core";
@@ -30,6 +31,10 @@ export type LibraryItem = {
   title: string;
   folder: boolean;
   poster?: boolean;
+  kind?: string;
+  series?: string;
+  duration?: number;
+  resume?: number;
   year?: number;
   score?: number;
   genres?: string[];
@@ -51,7 +56,7 @@ function readLast() {
   try { return localStorage.getItem(STORAGE_KEYS.lastLibrary); } catch { return null; }
 }
 type Saved = { id: string; name: string; kind: Kind };
-type Recent = LibraryItem & { resume: number; duration?: number; at: number };
+type Recent = LibraryItem & { remote?: boolean; resume: number; duration?: number; at: number };
 type Server = { savedId?: string; name?: string; id: string; kind: Kind; path: Directory[]; fromAggregate: boolean };
 type Selection = { id: string; index: number };
 
@@ -77,6 +82,10 @@ function listItem(item: LibraryItem): LibraryItem {
   const hasAddress = /:\/\/|^\s*\/\//;
   const result: LibraryItem = { id, title: hasAddress.test(title) ? "" : title, folder };
   if (item.poster) result.poster = true;
+  if (typeof item.kind === "string") result.kind = item.kind;
+  if (typeof item.series === "string" && !hasAddress.test(item.series)) result.series = item.series;
+  if (Number.isFinite(item.duration)) result.duration = item.duration;
+  if (Number.isFinite(item.resume)) result.resume = item.resume;
   if (Number.isFinite(item.score)) result.score = item.score;
   if (Array.isArray(item.genres)) result.genres = item.genres.filter(g => typeof g === "string" && !hasAddress.test(g));
   if (Number.isFinite(year)) result.year = year;
@@ -120,6 +129,8 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
   const [savedBusy, setSavedBusy] = useState(true);
   const [savedError, setSavedError] = useState(false);
   const [recent, setRecent] = useState<Recent[]>([]);
+  const [serverRecent, setServerRecent] = useState<Recent[]>([]);
+  const [resumeFailed, setResumeFailed] = useState(false);
   const [historyFailed, setHistoryFailed] = useState(false);
   const [historyVersion, setHistoryVersion] = useState(0);
   const initialized = useRef(false);
@@ -373,10 +384,26 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
   }, [active?.id, active?.savedId, playing, enabled, adding, current?.parent, historyVersion]);
 
   const session = sessions.current.get(activeId);
-  const remote = active?.kind === "emby" || active?.kind === "jellyfin";
+  const supportsFavorites = active?.kind === "emby" || active?.kind === "jellyfin";
+  const remote = supportsFavorites || active?.kind === "plex";
   const [latest, setLatest] = useState<LibraryItem[]>([]);
   const [latestStatus, setLatestStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [refresh, setRefresh] = useState(0);
+  useLayoutEffect(() => {
+    setServerRecent([]);
+    setResumeFailed(false);
+    if (!remote || !session || !enabled || playing || adding || current?.parent) return;
+    let live = true;
+    void drainProgress(session).then(() => live ? invoke<Page>("library_resume", { session }) : undefined).then(page => {
+      if (!page || !live || sessions.current.get(activeId) !== session) return;
+      setServerRecent(page.items.filter(row => !row.folder).map(row => ({ ...listItem(row), resume: row.resume ?? 0, at: 0, remote: true })));
+    }).catch(() => { if (live) setResumeFailed(true); });
+    return () => { live = false; };
+  }, [session, activeId, enabled, remote, playing, adding, current?.parent, refresh]);
+  const combinedRecent = useMemo(() => {
+    const ids = new Set(serverRecent.map(item => item.id));
+    return [...serverRecent, ...recent.filter(item => !ids.has(item.id))];
+  }, [recent, serverRecent]);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LibraryItem[]>([]);
   const [searchStatus, setSearchStatus] = useState<"loading" | "ready" | "failed" | "more">("ready");
@@ -412,13 +439,19 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
   const [favoritesVersion, setFavoritesVersion] = useState(0);
   useEffect(() => {
     setFavorites(undefined);
-    if (!session || !remote || !profile || !enabled) return;
+    if (!session || !supportsFavorites || !profile || !enabled) return;
     let live = true;
     void invoke<Page>("library_favorites", { session }).then(page => {
       if (live && sessions.current.get(activeId) === session) setFavorites({ ...page, items: page.items.map(listItem) });
     }).catch(() => { if (live) setFavorites(null); });
     return () => { live = false; };
-  }, [session, activeId, remote, profile, enabled, favoritesVersion]);
+  }, [session, activeId, supportsFavorites, profile, enabled, favoritesVersion]);
+
+  useEffect(() => {
+    const changed = () => setFavoritesVersion(v => v + 1);
+    window.addEventListener("hg:library-favorites", changed);
+    return () => window.removeEventListener("hg:library-favorites", changed);
+  }, []);
 
   function goRoot() {
     if (!active) return;
@@ -428,7 +461,19 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
   }
 
   const previews = useRef(new Map<string, Promise<LibraryItem[]>>());
-  useLayoutEffect(() => { previews.current.clear(); }, [session]);
+  useLayoutEffect(() => {
+    previews.current.clear();
+    return () => { clearLibraryArtwork(); };
+  }, [session]);
+  function refreshLibrary() {
+    if (pending.current) return;
+    previews.current.clear();
+    clearLibraryArtwork();
+    setRefresh(v => v + 1);
+    setHistoryVersion(v => v + 1);
+    setFavoritesVersion(v => v + 1);
+    if (active && active.path.length === 1) void read({ ...active, path: [directory()] });
+  }
   function preview(folder: LibraryItem) {
     if (!session || !active || !active.path[0].items.includes(folder) || !folder.folder) return Promise.reject();
     const cache = previews.current;
@@ -573,13 +618,13 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
   }
 
   return {
-    favorites, retryFavorites: () => setFavoritesVersion(v => v + 1),
+    refreshLibrary, refresh, supportsFavorites, resumeFailed, favorites, retryFavorites: () => setFavoritesVersion(v => v + 1),
     preview, openPreview, latest, latestStatus, openLatest, goRoot, query, setQuery, remote, results, searchStatus,
     retryDiscovery: () => setRefresh(v => v + 1),
     choose: onSelect ?? ((id: string) => void connectSaved(id)),
     saved, savedBusy, savedError, editing, serverName, setServerName, saveEnabled, setSaveEnabled,
-    editSaved, removeSaved, connectSaved, adding, recent, historyFailed,
-    openRecent: (item: Recent) => active && recent.includes(item) && playFile(active, item),
+    editSaved, removeSaved, connectSaved, adding, recent: combinedRecent, historyFailed,
+    openRecent: (item: Recent) => active && combinedRecent.includes(item) && playFile(active, item),
     removeRecent: async (item: Recent) => {
       if (!active || !recent.includes(item)) return;
       const session = sessions.current.get(active.id);

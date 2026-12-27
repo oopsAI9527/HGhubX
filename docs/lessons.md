@@ -290,3 +290,4 @@
 3. 来源列写真实 commit/PR 或代码路径；不确定的写“待核实”，不要猜编号。
 | 2026-12-28 | 媒体库分发跳转 | 登录浏览成功，播放报 502 且出现普通源恢复菜单 | 取流收到 307 后未处理，播放器复用了普通源错误操作 | 媒体请求逐跳校验并隔离认证；播放失败按来源展示操作，菜单不等于实际请求归属 | src-tauri/src/library/transport.rs、src/features/playback/Player.tsx |
 | 2026-12-28 | 服务器分类 | 分类显示为巨大胶囊，标题被截断 | 普通按钮裁切了自制海报，目录本身又缺封面 | 分类用公共快捷入口和影片片架，服务端仅提供内容及受控图片 | src/features/library/LibraryWall.tsx、src/shared/ui/cards.tsx |
+| 2026-12-28 | 服务器影片资料 | 目录缺简介时无法看详情，分集缺图时只剩占位 | 把目录摘要当完整资料，未区分剧集、季和分集图片 | 详情按已签发标识独立读取，图片在原服务器内按类型和父级回退 | src-tauri/src/library/details.rs、src-tauri/src/library/artwork.rs、src/features/library/LibraryDetail.tsx |

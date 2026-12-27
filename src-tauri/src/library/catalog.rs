@@ -63,6 +63,33 @@ struct Item {
     #[serde(default)]
     production_year: Value,
     #[serde(default)]
+    series_name: Value,
+    #[serde(default)]
+    image_tags: Value,
+    #[serde(default)]
+    primary_image_tag: Value,
+    #[serde(default)]
+    backdrop_image_tags: Value,
+    #[serde(default)]
+    parent_backdrop_image_tags: Value,
+    #[serde(default)]
+    series_primary_image_tag: Value,
+    #[serde(default)]
+    parent_thumb_image_tag: Value,
+
+    #[serde(default)]
+    series_id: Value,
+    #[serde(default)]
+    season_id: Value,
+    #[serde(default)]
+    parent_backdrop_item_id: Value,
+    #[serde(default)]
+    parent_thumb_item_id: Value,
+    #[serde(default)]
+    run_time_ticks: Value,
+    #[serde(default)]
+    user_data: Value,
+    #[serde(default)]
     community_rating: Value,
     #[serde(default)]
     genres: Value,
@@ -119,7 +146,24 @@ struct Metadata {
     #[serde(default, rename = "ratingKey")]
     rating_key: Value,
     #[serde(default)]
-    thumb: Value,
+    #[serde(rename = "parentRatingKey")]
+    parent_key: Value,
+    #[serde(default, rename = "grandparentRatingKey")]
+    series_key: Value,
+    #[serde(default, rename = "grandparentTitle")]
+    series_title: Value,
+    #[serde(default, rename = "parentTitle")]
+    parent_title: Value,
+    #[serde(default, rename = "audienceRating")]
+    audience_rating: Value,
+    #[serde(default)]
+    rating: Value,
+    #[serde(default, rename = "Genre")]
+    genres: Value,
+    #[serde(default)]
+    duration: Value,
+    #[serde(default, rename = "viewOffset")]
+    view_offset: Value,
     #[serde(rename = "Media")]
     media: Option<Vec<Media>>,
     #[serde(default)]
@@ -157,6 +201,13 @@ fn plex_id(value: &Value) -> Checked<String> {
 struct Batch {
     rows: Vec<Option<Entry>>,
     more: bool,
+}
+
+fn seconds(value: &Value, scale: f64) -> Option<f64> {
+    value
+        .as_f64()
+        .map(|n| n / scale)
+        .filter(|n| *n > 0.0 && *n < 31_536_000.0)
 }
 
 fn optional_number(value: &Value) -> Option<u32> {
@@ -218,6 +269,14 @@ impl Server {
             (None, None)
         };
         ItemDetails {
+            kind: match kind.to_ascii_lowercase().as_str() {
+                "movie" => Some("movie"),
+                "series" | "show" => Some("series"),
+                "season" => Some("season"),
+                "episode" => Some("episode"),
+                "video" | "clip" | "musicvideo" => Some("video"),
+                _ => None,
+            },
             year: release_year(year, date),
             overview: overview
                 .as_str()
@@ -242,6 +301,62 @@ impl Server {
             &item.index_number,
             &item.parent_index_number,
         );
+        details.series = item
+            .series_name
+            .as_str()
+            .and_then(|v| self.metadata_text(v));
+        details.duration = seconds(&item.run_time_ticks, 10_000_000.0);
+        details.resume = seconds(&item.user_data["PlaybackPositionTicks"], 10_000_000.0);
+        for value in [
+            &item.season_id,
+            &item.series_id,
+            &item.parent_backdrop_item_id,
+            &item.parent_thumb_item_id,
+        ] {
+            if let Some(id) = value.as_str().and_then(|s| identifier(s).ok()) {
+                if id != item.id && !details.parents.iter().any(|v| v == id) {
+                    details.parents.push(id.to_owned());
+                }
+            }
+        }
+        for (owner, variant, value) in [
+            (Some(item.id.as_str()), "Primary", &item.primary_image_tag),
+            (
+                Some(item.id.as_str()),
+                "Primary",
+                &item.image_tags["Primary"],
+            ),
+            (Some(item.id.as_str()), "Thumb", &item.image_tags["Thumb"]),
+            (
+                Some(item.id.as_str()),
+                "Backdrop/0",
+                &item.backdrop_image_tags[0],
+            ),
+            (
+                item.parent_backdrop_item_id.as_str(),
+                "Backdrop/0",
+                &item.parent_backdrop_image_tags[0],
+            ),
+            (
+                item.parent_thumb_item_id.as_str(),
+                "Thumb",
+                &item.parent_thumb_image_tag,
+            ),
+            (
+                item.series_id.as_str(),
+                "Primary",
+                &item.series_primary_image_tag,
+            ),
+        ] {
+            if let (Some(owner), Some(tag)) = (
+                owner.and_then(|s| identifier(s).ok()),
+                value.as_str().and_then(|s| identifier(s).ok()),
+            ) {
+                details
+                    .tags
+                    .insert(format!("{owner}/{variant}"), tag.to_owned());
+            }
+        }
         details.score = item
             .community_rating
             .as_f64()
@@ -275,7 +390,7 @@ impl Server {
         .map_err(|_| ())?
     }
 
-    async fn json<T: serde::de::DeserializeOwned>(&self, url: Url) -> Checked<T> {
+    pub(super) async fn json<T: serde::de::DeserializeOwned>(&self, url: Url) -> Checked<T> {
         let get = |target| async move {
             self.request(Method::GET, target)?
                 .header(header::ACCEPT, "application/json")
@@ -299,7 +414,7 @@ impl Server {
         serde_json::from_slice(&body).map_err(|_| ())
     }
 
-    fn endpoint(&self, relative: &str) -> Checked<Url> {
+    pub(super) fn endpoint(&self, relative: &str) -> Checked<Url> {
         self.base.join(relative).map_err(|_| ())
     }
 
@@ -314,7 +429,46 @@ impl Server {
         Ok(url)
     }
 
+    async fn plex_page(&self, path: &str, term: Option<&str>) -> Checked<(Vec<Entry>, bool)> {
+        let mut url = self.endpoint(path)?;
+        if let Some(term) = term {
+            url.query_pairs_mut().append_pair("query", term);
+        }
+        url.query_pairs_mut()
+            .append_pair("X-Plex-Container-Start", "0")
+            .append_pair("X-Plex-Container-Size", &PAGE.to_string());
+        let data: PlexResponse = self.json(url).await?;
+        let container = data.container;
+        let raw = container.metadata.unwrap_or_default();
+        let more = raw.len() > PAGE || container.total_size.is_some_and(|n| n as usize > PAGE);
+        let mut results = Vec::new();
+        for item in raw.into_iter().take(PAGE) {
+            if let Some(row) = self.plex_item(item)? {
+                results.push(row);
+            }
+        }
+        Ok((results, more))
+    }
+
+    pub(super) async fn resume(&self) -> Checked<(Vec<Entry>, bool)> {
+        if self.kind == Kind::Plex {
+            return self.plex_page("library/onDeck", None).await;
+        }
+        let user = identifier(self.user.as_deref().ok_or(())?)?;
+        let mut url = self.endpoint(&format!("Users/{user}/Items/Resume"))?;
+        url.query_pairs_mut()
+            .append_pair("MediaTypes", "Video")
+            .append_pair("Fields", "MediaSources,Overview,Genres")
+            .append_pair("EnableImages", "true")
+            .append_pair("EnableUserData", "true");
+        let batch = self.batch(&url, 0).await?;
+        Ok((batch.rows.into_iter().flatten().collect(), batch.more))
+    }
+
     pub(super) async fn search(&self, query: Option<&str>) -> Checked<(Vec<Entry>, bool)> {
+        if self.kind == Kind::Plex {
+            return self.plex_page("search", Some(query.ok_or(())?)).await;
+        }
         let mut url = self.user_endpoint(false)?;
         if let Some(term) = query {
             url.query_pairs_mut().append_pair("SearchTerm", term);
@@ -324,15 +478,19 @@ impl Server {
         url.query_pairs_mut()
             .append_pair("Recursive", "true")
             .append_pair("IncludeItemTypes", "Movie,Series,Episode,Video,MusicVideo")
-            .append_pair("Fields", "MediaSources,Overview,Genres")
-            .append_pair("EnableImages", "false")
-            .append_pair("EnableUserData", "false");
+            .append_pair("Fields", "MediaSources,Overview,Genres,ParentId")
+            .append_pair("EnableImages", "true")
+            .append_pair("EnableUserData", "true");
         let batch = self.batch(&url, 0).await?;
         Ok((batch.rows.into_iter().flatten().collect(), batch.more))
     }
 
     pub(super) async fn latest(&self) -> Checked<Vec<Entry>> {
         const LIMIT: usize = 20;
+        if self.kind == Kind::Plex {
+            let (items, _) = self.plex_page("library/recentlyAdded", None).await?;
+            return Ok(items.into_iter().take(LIMIT).collect());
+        }
         let mut url = self.user_endpoint(false)?;
         url.query_pairs_mut()
             .append_pair("Recursive", "true")
@@ -340,9 +498,9 @@ impl Server {
             .append_pair("SortBy", "DateCreated")
             .append_pair("SortOrder", "Descending")
             .append_pair("Limit", &LIMIT.to_string())
-            .append_pair("Fields", "MediaSources,Overview,Genres")
-            .append_pair("EnableImages", "false")
-            .append_pair("EnableUserData", "false");
+            .append_pair("Fields", "MediaSources,Overview,Genres,ParentId")
+            .append_pair("EnableImages", "true")
+            .append_pair("EnableUserData", "true");
         let res: Items = self.json(url).await?;
         let mut rows = Vec::new();
         for item in res.items.into_iter().take(LIMIT) {
@@ -393,10 +551,17 @@ impl Server {
         url.query_pairs_mut()
             .append_pair("ParentId", identifier(&item.id)?)
             .append_pair("Recursive", "false")
-            .append_pair("Fields", "MediaSources,Overview,Genres")
-            .append_pair("EnableImages", "false")
-            .append_pair("EnableUserData", "false")
-            .append_pair("SortBy", "SortName")
+            .append_pair("Fields", "MediaSources,Overview,Genres,ParentId")
+            .append_pair("EnableImages", "true")
+            .append_pair("EnableUserData", "true")
+            .append_pair(
+                "SortBy",
+                if matches!(item.kind.as_str(), Some("Series" | "Season")) {
+                    "ParentIndexNumber,IndexNumber,SortName"
+                } else {
+                    "SortName"
+                },
+            )
             .append_pair("SortOrder", "Ascending");
         Ok(Entry {
             poster_id: Some(item.id.clone()),
@@ -490,23 +655,42 @@ impl Server {
             }
             _ => return Ok(None),
         };
+        let mut details = self.details(
+            &item.kind,
+            &item.year,
+            &item.originally_available_at,
+            &item.summary,
+            &item.index,
+            &item.parent_index,
+        );
+        details.parents = [&item.parent_key, &item.series_key]
+            .into_iter()
+            .filter_map(|v| plex_id(v).ok())
+            .collect();
+        details.series = item
+            .series_title
+            .as_str()
+            .or_else(|| item.parent_title.as_str())
+            .and_then(|v| self.metadata_text(v));
+        details.duration = seconds(&item.duration, 1000.0);
+        details.resume = seconds(&item.view_offset, 1000.0);
+        details.score = item
+            .audience_rating
+            .as_f64()
+            .or_else(|| item.rating.as_f64())
+            .filter(|n| *n > 0.0 && *n <= 10.0);
+        if let Some(genres) = item.genres.as_array() {
+            details.genres = genres
+                .iter()
+                .take(3)
+                .filter_map(|g| self.metadata_text(g["tag"].as_str()?))
+                .collect();
+        }
         Ok(Some(Entry {
-            // 只用缩略图字段判断是否存在，不跟随服务端返回的路径。
-            poster_id: item
-                .thumb
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .and_then(|_| plex_id(&item.rating_key).ok()),
+            poster_id: plex_id(&item.rating_key).ok(),
             title: self.title(&item.title)?,
             target,
-            details: self.details(
-                &item.kind,
-                &item.year,
-                &item.originally_available_at,
-                &item.summary,
-                &item.index,
-                &item.parent_index,
-            ),
+            details,
         }))
     }
 

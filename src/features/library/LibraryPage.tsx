@@ -5,7 +5,7 @@ import { useNavigation } from "../../shared/model/store";
 import { selectLibrary, useLibrarySource } from "../../shared/model/librarySource";
 import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
 import { LibraryWall, LibraryOverview, LibraryCard } from "./LibraryWall";
-import { IBack, ISettingsF, IPlus, ITrash, IChevR, ILayers } from "../../shared/ui/icons";
+import { IBack, ISettingsF, IRefresh, IPlus, ITrash, IChevR, ILayers } from "../../shared/ui/icons";
 import { Button, Form, Input, Surface } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import { registerOverlayBack } from "../../shared/lib/back";
@@ -90,16 +90,16 @@ function ServerList({ browser }: { browser: LibraryBrowser }) {
 }
 
 function RecentShelf({ browser }: { browser: LibraryBrowser }) {
-  if (browser.historyFailed) return <p role="alert" className="text-sm text-danger">{tr("library.historyFailed")}</p>;
+  if (!browser.recent.length && (browser.historyFailed || browser.resumeFailed)) return <p role="alert" className="text-sm text-danger">{tr("library.historyFailed")}</p>;
   if (!browser.recent.length) return null;
   return <section className="mb-6 min-w-0">
     <h2 className="ios-channel-heading-title mb-3">{browser.recent.some(item => item.resume > 0) ? tr("feed.continueWatching") : tr("library.recent")}</h2>
     <HorizontalShelf label={tr("library.recent")} active itemCount={browser.recent.length}>
       {browser.recent.map(item => <div key={item.id} className="ios-row-card relative">
-        <LibraryCard item={item} progress={item.resume ? fmtTime(item.resume) : undefined} ratio={item.duration ? item.resume / item.duration : undefined}
+        <LibraryCard item={item} progress={item.resume ? fmtTime(item.resume) : tr("common.play")} ratio={item.duration ? item.resume / item.duration : undefined}
           onClick={() => void browser.openRecent(item)} />
-        <Button className="absolute right-1 top-1 z-10 grid size-10 place-items-center bg-black/50 text-white" aria-label={tr("common.delete")}
-          onClick={() => void browser.removeRecent(item)}><ITrash size={15} /></Button>
+        {!item.remote && <Button className="absolute right-1 top-1 z-10 grid size-10 place-items-center bg-black/50 text-white" aria-label={tr("common.delete")}
+          onClick={() => void browser.removeRecent(item)}><ITrash size={15} /></Button>}
       </div>)}
     </HorizontalShelf>
   </section>;
@@ -136,7 +136,7 @@ export default function LibraryPage({ active }: { active: boolean }) {
     const reset = () => {
       browser.goRoot();
       if (view === "search") browser.setQuery("");
-      else browser.retryDiscovery();
+      else browser.refreshLibrary();
     };
     window.addEventListener(event, reset);
     return () => window.removeEventListener(event, reset);
@@ -157,17 +157,19 @@ export default function LibraryPage({ active }: { active: boolean }) {
         {isMobile && <ActiveSourcePill className="ios-category-source-pill" />}
         {!selected && <Button className="min-h-11 text-mut" onClick={() => browser.disconnect(activeId)}>{tr("library.disconnect")}</Button>}
       </div>
-    </div> : view !== "home" || inner || isMobile ? <header className="ios-page-heading flex shrink-0 items-center gap-2">
+    </div> : <header className="ios-page-heading flex shrink-0 items-center gap-2">
       {inner && <Button className="ios-icon-button" aria-label={tr("common.back")} onClick={back}><IBack size={20} /></Button>}
       {view !== "home" || inner ? <h1 className="ios-page-title min-w-0 flex-1 truncate">{title}</h1> : null}
       {isMobile && !inner && <ActiveSourcePill />}
       {view === "profile" && !inner && <Button className="ios-icon-button" aria-label={tr("nav.settings")} onClick={() => push({ kind: "settings" })}><ISettingsF size={19} /></Button>}
+      {view === "home" && !inner && !isMobile && <h1 className="ios-page-title truncate">{source.name || tr("nav.home")}</h1>}
+      {selected && !inner && !managing && <Button disabled={busy} className="ios-icon-button" aria-label={tr("common.refresh")} onClick={browser.refreshLibrary}><IRefresh size={18} /></Button>}
       {view === "home" && !inner && <Button className="ml-auto min-h-11 text-primary" onClick={() => setTab("search", "root")}>{tr("common.search")}</Button>}
       {managing && !form && <Button className="ios-filter-pill flex min-h-11 shrink-0 items-center gap-1 text-primary" disabled={busy || savedBusy} onClick={browser.addServer}>
         <IPlus size={17} />{tr("library.addServer")}
       </Button>}
       {!selected && current && !inner && <Button className="min-h-11 text-mut" onClick={() => browser.disconnect(activeId)}>{tr("library.disconnect")}</Button>}
-    </header> : null}
+    </header>}
     <div key={JSON.stringify([view, current?.parent])} className={overview ? "scroll-y min-h-0 flex-1 pb-28 pt-1" : "ios-page-body scroll-y min-h-0 flex-1 pb-28 pt-3"}>
       <div className={overview ? "min-w-0" : "mx-auto grid max-w-6xl grid-cols-1 gap-5"}>
         {browser.savedError && <p role="alert" className="text-sm text-danger">{tr("library.saveFailed")}</p>}
@@ -181,7 +183,7 @@ export default function LibraryPage({ active }: { active: boolean }) {
             <Button className="min-h-11 text-primary" onClick={() => setTab("library", "root")}>{tr("library.saved")}</Button>
           </div> : view === "profile" && !inner ? <>
             <RecentShelf browser={browser} />
-            {browser.remote && <section>
+            {browser.supportsFavorites && <section>
               <h2 className="ios-channel-heading-title mb-3">{tr("account.favorites")}</h2>
               {browser.favorites === undefined ? <Loader label={tr("common.loading")} /> : browser.favorites === null ?
                 <Button className="min-h-11 text-primary" onClick={browser.retryFavorites}>{tr("library.listFailed")} {tr("common.retry")}</Button>
@@ -191,7 +193,7 @@ export default function LibraryPage({ active }: { active: boolean }) {
               {browser.favorites?.more && <p className="text-sm text-mut">{tr("library.firstFavorites")}</p>}
             </section>}
             <Button className="min-h-11 text-primary" onClick={() => setTab("library", "root")}>{tr("library.saved")}</Button>
-          </> : overview ? <LibraryOverview browser={browser} home={view === "home"}>{view === "home" && <RecentShelf browser={browser} />}</LibraryOverview>
+          </> : overview ? <LibraryOverview key={browser.refresh} browser={browser} home={view === "home"}>{view === "home" && <RecentShelf browser={browser} />}</LibraryOverview>
           : <LibraryWall browser={browser} search={search} />}
       </div>
     </div>

@@ -10,22 +10,60 @@ static POSTER_SLOTS: Semaphore = Semaphore::const_new(4);
 static DISCOVERY_SLOTS: Semaphore = Semaphore::const_new(2);
 const MAX_POSTER: usize = 2 * 1024 * 1024;
 
-async fn fetch(server: &Server, remote: &str, backdrop: bool) -> Checked<String> {
-    let remote = identifier(remote)?;
-    let path = match server.kind {
-        Kind::Emby | Kind::Jellyfin if backdrop => {
-            format!("Items/{remote}/Images/Backdrop/0?maxWidth=1280&quality=85")
+async fn fetch(
+    server: &Server,
+    remote: &str,
+    parents: &[String],
+    tags: &std::collections::HashMap<String, String>,
+    wide: bool,
+) -> Checked<String> {
+    let mut paths = Vec::new();
+    for id in std::iter::once(remote)
+        .chain(parents.iter().map(String::as_str))
+        .take(4)
+    {
+        let id = identifier(id)?;
+        match server.kind {
+            Kind::Emby | Kind::Jellyfin => {
+                let variants = if wide {
+                    ["Backdrop/0", "Thumb", "Primary"]
+                } else {
+                    ["Primary", "Thumb", "Backdrop/0"]
+                };
+                for variant in variants {
+                    let width = if wide { 1280 } else { 480 };
+                    let mut path =
+                        format!("Items/{id}/Images/{variant}?maxWidth={width}&quality=85");
+                    if let Some(tag) = tags.get(&format!("{id}/{variant}")) {
+                        path.push_str("&tag=");
+                        path.push_str(tag);
+                    }
+                    paths.push(path);
+                }
+            }
+            Kind::Plex if id.bytes().all(|b| b.is_ascii_digit()) => {
+                let variants = if wide {
+                    ["art", "thumb"]
+                } else {
+                    ["thumb", "art"]
+                };
+                for variant in variants {
+                    paths.push(format!("library/metadata/{id}/{variant}"));
+                }
+            }
+            _ => return Err(()),
         }
-        Kind::Emby | Kind::Jellyfin => {
-            format!("Items/{remote}/Images/Primary?maxWidth=480&quality=85")
+    }
+    for path in paths.into_iter().take(9) {
+        if let Some(image) = image(server, &path).await? {
+            return Ok(image);
         }
-        Kind::Plex if remote.bytes().all(|b| b.is_ascii_digit()) => {
-            let image = if backdrop { "art" } else { "thumb" };
-            format!("library/metadata/{remote}/{image}")
-        }
-        _ => return Err(()),
-    };
-    let url = server.base.join(&path).map_err(|_| ())?;
+    }
+    Err(())
+}
+
+async fn image(server: &Server, path: &str) -> Checked<Option<String>> {
+    let url = server.base.join(path).map_err(|_| ())?;
     let response = server
         .request(Method::GET, url)?
         .header(header::ACCEPT, "image/jpeg, image/png, image/webp")
@@ -33,6 +71,12 @@ async fn fetch(server: &Server, remote: &str, backdrop: bool) -> Checked<String>
         .send()
         .await
         .map_err(|_| ())?;
+    if matches!(
+        response.status(),
+        StatusCode::NOT_FOUND | StatusCode::NO_CONTENT | StatusCode::GONE
+    ) {
+        return Ok(None);
+    }
     if response.status() != StatusCode::OK {
         return Err(());
     }
@@ -56,7 +100,7 @@ async fn fetch(server: &Server, remote: &str, backdrop: bool) -> Checked<String>
     }
     let mut data = format!("data:{mime};base64,");
     STANDARD.encode_string(bytes, &mut data);
-    Ok(data)
+    Ok(Some(data))
 }
 
 #[tauri::command]
@@ -65,18 +109,24 @@ pub(crate) async fn library_poster(id: String, backdrop: Option<bool>) -> Result
         return Err(failed());
     }
     let _slot = POSTER_SLOTS.acquire().await.map_err(|_| failed())?;
-    let (server, remote, mut cancel) = sessions()
+    let (server, remote, parents, tags, mut cancel) = sessions()
         .values()
         .find_map(|conn| {
             conn.targets.get(&id)?;
             let remote = conn.posters.get(&id)?.clone();
-            Some((conn.server.clone(), remote, conn.cancel.subscribe()))
+            Some((
+                conn.server.clone(),
+                remote,
+                conn.parents.get(&id).cloned().unwrap_or_default(),
+                conn.tags.get(&id).cloned().unwrap_or_default(),
+                conn.cancel.subscribe(),
+            ))
         })
         .ok_or_else(failed)?;
     let data = tokio::select! {
         biased;
         _ = cancel.changed() => return Err(failed()),
-        result = fetch(&server, &remote, backdrop.unwrap_or(false)) => result.map_err(|_| failed())?,
+        result = tokio::time::timeout(Duration::from_secs(14), fetch(&server, &remote, &parents, &tags, backdrop.unwrap_or(false))) => result.map_err(|_| failed())?.map_err(|_| failed())?,
     };
     if !sessions()
         .values()
@@ -89,12 +139,12 @@ pub(crate) async fn library_poster(id: String, backdrop: Option<bool>) -> Result
 
 #[tauri::command]
 pub(crate) async fn library_latest(session: String) -> Result<LibraryPage, String> {
-    discover(session, None, false).await
+    discover(session, Discovery::Latest).await
 }
 
 #[tauri::command]
 pub(crate) async fn library_favorites(session: String) -> Result<LibraryPage, String> {
-    discover(session, None, true).await
+    discover(session, Discovery::Favorites).await
 }
 
 #[tauri::command]
@@ -103,28 +153,30 @@ pub(crate) async fn library_search(session: String, query: String) -> Result<Lib
     if query.is_empty() || query.len() > 512 || query.chars().any(char::is_control) {
         return Err(failed());
     }
-    discover(session, Some(query), false).await
+    discover(session, Discovery::Search(query)).await
 }
 
-async fn discover(
-    session: String,
-    query: Option<&str>,
-    favorites: bool,
-) -> Result<LibraryPage, String> {
+#[tauri::command]
+pub(crate) async fn library_resume(session: String) -> Result<LibraryPage, String> {
+    discover(session, Discovery::Resume).await
+}
+
+enum Discovery<'a> {
+    Latest,
+    Favorites,
+    Search(&'a str),
+    Resume,
+}
+
+async fn discover(session: String, request: Discovery<'_>) -> Result<LibraryPage, String> {
     if session.len() != 32 {
         return Err(failed());
     }
     let (server, mut cancel) = {
         let all = sessions();
         let conn = all.get(&session).ok_or_else(failed)?;
-        if !matches!(conn.server.kind, Kind::Emby | Kind::Jellyfin) {
-            if query.is_some() || favorites {
-                return Err(failed());
-            }
-            return Ok(LibraryPage {
-                items: Vec::new(),
-                more: false,
-            });
+        if conn.server.kind == Kind::WebDav {
+            return Err(failed());
         }
         (conn.server.clone(), conn.cancel.subscribe())
     };
@@ -133,10 +185,11 @@ async fn discover(
         _ = cancel.changed() => return Err(failed()),
         result = async {
             let _slot = DISCOVERY_SLOTS.acquire().await.map_err(|_| ())?;
-            match query {
-                Some(term) => server.search(Some(term)).await,
-                None if favorites => server.search(None).await,
-                None => server.latest().await.map(|rows| (rows, false)),
+            match request {
+                Discovery::Search(term) => server.search(Some(term)).await,
+                Discovery::Favorites => server.search(None).await,
+                Discovery::Resume => server.resume().await,
+                Discovery::Latest => server.latest().await.map(|rows| (rows, false)),
             }
         } => result.map_err(|_| failed())?,
     };

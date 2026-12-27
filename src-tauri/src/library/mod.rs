@@ -1,6 +1,7 @@
 //! 独立媒体库：IPC 仅签发不透明标识，条目与鉴权客户端一起随连接撤销。
 pub(crate) mod artwork;
 mod catalog;
+pub(crate) mod details;
 pub(crate) mod progress;
 pub(crate) mod saved;
 mod stream;
@@ -64,6 +65,18 @@ struct LibraryItem {
 // 仅随本页条目返回，不参与目标去重，也不在播放租约中保留。
 #[derive(Default, Serialize)]
 struct ItemDetails {
+    #[serde(skip)]
+    parents: Vec<String>,
+    #[serde(skip)]
+    tags: HashMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    series: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     score: Option<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -96,6 +109,8 @@ struct Session {
     saved_id: Option<String>,
     titles: HashMap<String, String>,
     posters: HashMap<String, String>,
+    tags: HashMap<String, HashMap<String, String>>,
+    parents: HashMap<String, Vec<String>>,
     server: Arc<Server>,
     // 断开时发送端随会话销毁，唤醒并取消尚在收包的请求。
     cancel: watch::Sender<()>,
@@ -166,6 +181,10 @@ impl Session {
             if !folder {
                 self.titles.insert(id.clone(), title.clone());
             }
+            self.tags.insert(id.clone(), details.tags.clone());
+            if !details.parents.is_empty() {
+                self.parents.insert(id.clone(), details.parents.clone());
+            }
             if let Some(remote) = poster_id {
                 self.posters.insert(id.clone(), remote);
             }
@@ -200,6 +219,8 @@ async fn prepare(config: LibraryConfig, device: Option<String>) -> Result<Sessio
         saved_id: None,
         titles: HashMap::new(),
         posters: HashMap::new(),
+        tags: HashMap::new(),
+        parents: HashMap::new(),
         server: Arc::new(server),
         cancel: watch::channel(()).0,
         first: None,

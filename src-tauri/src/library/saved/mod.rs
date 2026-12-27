@@ -211,6 +211,8 @@ pub(crate) async fn library_saved_remove(app: AppHandle, id: String) -> Result<(
 
 #[derive(Serialize, Deserialize)]
 struct Watch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plex_key: Option<String>,
     // 仅保留从已审核目录签发的相对目标，不保存会话标识或 PlaySessionId。
     relative: String,
     mime: String,
@@ -252,6 +254,9 @@ impl Watch {
                 .and_then(|path| path.strip_suffix("/stream"))
                 .and_then(|id| super::transport::identifier(id).ok())
                 .map(str::to_owned),
+            Kind::Plex => self.plex_key.clone().filter(|v| {
+                !v.is_empty() && v.len() <= 20 && v.bytes().all(|b| b.is_ascii_digit())
+            }),
             _ => None,
         };
         Ok(Entry {
@@ -326,6 +331,11 @@ pub(crate) async fn library_local_progress(
         record.recent.insert(
             0,
             Watch {
+                plex_key: conn
+                    .posters
+                    .get(&id)
+                    .filter(|_| conn.server.kind == Kind::Plex)
+                    .cloned(),
                 relative: path.to_owned(),
                 mime: mime.to_owned(),
                 title,

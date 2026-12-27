@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { isMobile } from "../../shared/api/api";
-import { tr, formatI18nList } from "../../shared/i18n";
+import { episode, LibraryDetail } from "./LibraryDetail";
+import { tr } from "../../shared/i18n";
 import { IFilm, ILayers, ISpark, IStar, IFlame } from "../../shared/ui/icons";
 import { Button } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
-import { DialogHeader, Empty, Modal, Sheet, ShelfSkeleton } from "../../shared/ui/ui";
+import { Empty, ShelfSkeleton } from "../../shared/ui/ui";
 import { CollectionLink, CollectionLinks } from "../../shared/ui/CollectionLink";
 import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
 import { ChannelHeading } from "../../shared/ui/ChannelHeading";
@@ -17,38 +17,20 @@ import type { LibraryBrowser, LibraryItem } from "./useLibrary";
 
 const grid = "grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7";
 const icons = [IFilm, ILayers, IFlame, ISpark, IStar];
-function episode(item: LibraryItem) {
-  return [item.season != null && tr("library.season", item.season), item.episode != null && tr("library.episode", item.episode)].filter(Boolean).join(" · ");
-}
 export function LibraryCard({ item, onClick, progress, ratio }: {
   item: LibraryItem; onClick: () => void; progress?: string; ratio?: number;
 }) {
   const [details, setDetails] = useState(false);
   const title = item.title || tr("library.untitled");
   const close = () => setDetails(false);
-  const Frame = isMobile ? Sheet : Modal;
-  const facts = [item.year?.toString(), episode(item), ...(item.genres ?? [])].filter((v): v is string => !!v);
-  const inspect = !!item.overview && !progress;
+  const inspect = !!item.poster && (!!item.kind || !item.folder);
+  const direct = progress != null || item.episode != null || item.kind === "season";
   return <>
     <MediaCard title={title} cover="" artwork={<LibraryPoster item={item} className="size-full" />}
-      score={item.score} episode={episode(item) || progress} watchRatio={ratio} subtitle={item.year?.toString()}
-      onOpen={inspect && !item.folder && item.episode == null ? () => setDetails(true) : onClick}
+      score={item.score} episode={episode(item) || progress} watchRatio={ratio ?? (item.duration && item.resume ? item.resume / item.duration : undefined)}
+      subtitle={item.series || item.year?.toString()} onOpen={inspect && !direct ? () => setDetails(true) : onClick}
       onLongPress={inspect ? () => setDetails(true) : undefined} />
-    {details && <Frame open onClose={close} label={title}>
-      <DialogHeader title={title} onClose={close} />
-      <div className="scroll-y min-h-0 px-4 pb-5">
-        <div className="flex gap-4">
-          <LibraryPoster item={item} className="aspect-[3/4] w-1/3 shrink-0 self-start rounded-xl" />
-          <div className="min-w-0">
-            {facts.length > 0 && <p className="mb-2 text-sm text-mut">{formatI18nList(facts)}</p>}
-            <p className="text-sm leading-relaxed text-on">{item.overview}</p>
-          </div>
-        </div>
-        <Button variant="primary" className="mt-4 min-h-11 w-full" onClick={() => { close(); onClick(); }}>
-          {item.folder ? tr("library.browse") : tr("common.play")}
-        </Button>
-      </div>
-    </Frame>}
+    {details && <LibraryDetail item={item} close={close} open={onClick} />}
   </>;
 }
 
@@ -85,18 +67,20 @@ function FolderShelf({ browser, folder, index }: { browser: LibraryBrowser; fold
 export function LibraryOverview({ browser: b, home, children }: {
   browser: LibraryBrowser; home: boolean; children?: ReactNode;
 }) {
+  const [hero, setHero] = useState<LibraryItem>();
   const [expanded, setExpanded] = useState(false);
   const rows = (b.current?.items ?? []).map((item, index) => ({ item, index }));
   const folders = rows.filter(({ item }) => item.folder);
   const files = rows.filter(({ item }) => !item.folder);
   const links = expanded || folders.length <= 5 ? folders : folders.slice(0, 4);
   const slides = b.latest.filter(item => item.poster).slice(0, MAX_HERO_SLIDES).map(item => ({
-    key: item.id, channelLabel: "", episode: episode(item), open: () => b.openLatest(item),
+    key: item.id, channelLabel: "", episode: episode(item), open: () => setHero(item),
     video: { title: item.title, tags: item.genres?.length ? item.genres : item.year ? [String(item.year)] : [], score: item.score ?? 0 },
     artwork: <LibraryPoster item={item} className="size-full" />,
   }));
   const showLatest = home || !folders.length || slides.length < MIN_HERO_SLIDES;
   return <div className="min-w-0">
+    {hero && <LibraryDetail key={hero.id} item={hero} close={() => setHero(undefined)} open={() => b.openLatest(hero)} />}
     <PosterCarousel slides={slides} loading={b.latestStatus === "loading"} />
     {!home && links.length > 0 && <CollectionLinks className="ios-category-links mb-5" data-count={links.length + Number(links.length < folders.length)}>
       {links.map(({ item, index }, i) => {

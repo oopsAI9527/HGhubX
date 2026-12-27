@@ -1,36 +1,77 @@
-import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { PageCoveredContext } from "../../shared/model/pageVisibility";
 import { IFilm, ILayers } from "../../shared/ui/icons";
+import { artworkGeneration, discardArtwork, loadArtwork, subscribeArtwork, type Artwork } from "./imageCache";
 import type { LibraryItem } from "./useLibrary";
 
-export function LibraryPoster({ item, wide = false, className = "" }: {
-  item: LibraryItem; wide?: boolean; className?: string;
-}) {
+export { clearLibraryArtwork } from "./imageCache";
+
+type PosterProps = { item: LibraryItem; wide?: boolean; className?: string };
+
+export function LibraryPoster(props: PosterProps) {
+  const epoch = useSyncExternalStore(subscribeArtwork, artworkGeneration);
+  const { item, wide } = props;
+  return <Poster key={epoch + ":" + Number(!!wide) + Number(!!item.poster) + ":" + item.id} {...props} epoch={epoch} />;
+}
+
+const RETRY_MS = [800, 2400];
+
+function Poster({ item, wide = false, className = "", epoch }: PosterProps & { epoch: number }) {
   const box = useRef<HTMLSpanElement>(null);
-  const [image, setImage] = useState<{ id: string; src: string }>();
+  const covered = useContext(PageCoveredContext);
+  const [visible, setVisible] = useState(false);
+  const [image, setImage] = useState<Artwork>();
+  const [failures, setFailures] = useState(0);
   const { id, poster } = item;
+
   useEffect(() => {
     const node = box.current;
-    if (!poster || !node) return;
-    let live = true;
-    let started = false;
-    const load = async () => {
-      if (started || !live) return;
-      started = true;
-      const request = (backdrop: boolean) => invoke<string>("library_poster", { id, backdrop });
-      try {
-        const src = wide ? await request(true).catch(() => live ? request(false) : "") : await request(false);
-        if (live && src) setImage({ id, src });
-      } catch { /* Missing artwork must not prevent playback. */ }
+    if (!poster || !node || image) return;
+    let intersecting = typeof IntersectionObserver === "undefined";
+    const update = () => setVisible(intersecting && !document.hidden);
+    const observer = intersecting ? null : new IntersectionObserver(entries => {
+      intersecting = entries[entries.length - 1].isIntersecting;
+      update();
+    });
+    observer?.observe(node);
+    document.addEventListener("visibilitychange", update);
+    update();
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener("visibilitychange", update);
     };
-    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
-      if (entries.some(e => e.isIntersecting)) { observer?.disconnect(); void load(); }
-    }, { rootMargin: "120px" });
-    if (observer) observer.observe(node); else void load();
-    return () => { live = false; observer?.disconnect(); };
-  }, [id, wide, poster]);
+  }, [poster, image]);
+
+  useEffect(() => {
+    if (!poster || image || covered || !visible || failures > RETRY_MS.length) return;
+    let live = true;
+    const load = async () => {
+      try {
+        const result = wide
+          ? await loadArtwork(id, true, epoch).catch(() => live ? loadArtwork(id, false, epoch) : undefined)
+          : await loadArtwork(id, false, epoch);
+        if (live && result && epoch === artworkGeneration()) setImage(result);
+      } catch {
+        if (live && epoch === artworkGeneration()) setFailures(n => n + 1);
+      }
+    };
+    const timer = failures ? window.setTimeout(load, RETRY_MS[failures - 1]) : undefined;
+    if (!failures) void load();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [id, wide, poster, epoch, covered, visible, failures, image]);
+
   const Icon = item.folder ? ILayers : IFilm;
+  const title = item.title.trim();
   return <span ref={box} aria-hidden="true" className={"grid place-items-center overflow-hidden bg-linear-to-br from-primary/20 via-s2 to-s1 text-mut " + className}>
-    {image?.id === id ? <img src={image.src} alt="" loading="lazy" className="size-full object-cover" /> : <Icon size={28} />}
+    {image ? <img src={image.src} alt="" loading="lazy" className="size-full object-cover" onError={() => {
+      discardArtwork(image);
+      setImage(undefined);
+      setVisible(false);
+      setFailures(n => n + 1);
+    }} /> : title ? (
+      <span className="line-clamp-3 min-w-0 max-w-full px-2 text-center text-sm font-semibold leading-snug whitespace-normal wrap-anywhere text-fg">
+        {title}
+      </span>
+    ) : <Icon size={28} />}
   </span>;
 }
