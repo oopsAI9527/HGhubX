@@ -85,6 +85,7 @@ function collectEditionI18nKeys(isTv: boolean): Set<string> {
     ? [
         ...walkFiles(path.join(srcRoot, "tv"), /\.(ts|tsx)$/),
         ...walkFiles(path.join(srcRoot, "shared"), /\.(ts|tsx)$/),
+        ...walkFiles(path.join(srcRoot, "features/library"), /\.(ts|tsx)$/),
         ...walkFiles(path.join(srcRoot, "features/playback"), /\.(ts|tsx)$/),
         path.join(srcRoot, "app/startup/LaunchAnimation.tsx"),
       ]

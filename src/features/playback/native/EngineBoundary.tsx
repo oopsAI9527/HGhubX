@@ -30,7 +30,8 @@ export function withNativeEngine(WebSurface: ForwardRefExoticComponent<VideoSurf
     }, [forwarded]);
     const latest = useRef(props);
     latest.current = props;
-    const useNative = !!route && mode !== "web" && (current?.native ?? (mode === "native"));
+    const useNative = !!route && mode !== "web" && (current?.native ??
+      (mode === "native" || route.startsWith("/seg?library=")));
     const recover = eligible && !useNative && !!route && mode !== "web" && !current?.returned;
     const requested = useRef<Scope | null>(null);
     useLayoutEffect(() => {

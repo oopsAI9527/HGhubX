@@ -278,8 +278,8 @@
 | 2026-12-27 | 切换导航栏导致分类浏览与播放复位 | 在分类二级频道/标签翻页浏览数十部视频或播放视频时，点击导航栏「设置」「搜索」「排行榜」等再切回「分类」，页面被重置回分类总览，已浏览内容与在播视频全部丢失 | 全局仅维护单一 `stack: Page[]`，`setTab()` 一律清空 `stack`、`openRootPage()` 直接覆盖整个 `stack`，切换导航目标即卸载原标签页的子页与播放器 | 按导航目标桶（`home`/`search`/`category`/`profile`/`ranks`/`settings`）独立维护并挂活页面栈，跨桶切换仅隐藏原桶并经 `PageCoveredContext` 暂停媒体解码与 `useAutoLoadMore`、保存横纵滚动位，仅再次点击当前已激活桶才回到该桶根页；切源时统一清理全部桶内非设置页 | [`src/shared/model/store.tsx`](../src/shared/model/store.tsx)、[`src/app/App.tsx`](../src/app/App.tsx)、[`src/app/shell/DesktopChrome.tsx`](../src/app/shell/DesktopChrome.tsx)、[`src/shared/ui/hooks/useEdgeSwipeBack.ts`](../src/shared/ui/hooks/useEdgeSwipeBack.ts)、[`src/shared/lib/useAutoLoadMore.ts`](../src/shared/lib/useAutoLoadMore.ts)（常驻回归待核实） |
 | 2026-12-27 | 独立导航栈 | 深层排行榜可能丢失入口，搜索快捷键可能恢复播放器 | 栈裁剪未区分根页归属，快捷键复用普通标签切换 | 保留侧栏根页，显式搜索只清理搜索栈 | `src/shared/model/store.tsx`、`src/app/App.tsx`；常驻回归待核实 |
 | 2026-12-27 | 直放出帧 | 部分设备时间推进且有声但无画面 | 设备的网页解码能力不同，播放事件并不代表已有视频帧 | 结合前台连续走时、视频尺寸和帧计数判断；切换保留暂停意图，避免双音轨 | `src/features/playback/native/engine.ts`；常驻回归待核实 |
-| 2026-12-27 | 直放轨道 | 选轨失败可能误停播放 | 播放与选轨共用失败路径 | 区分菜单与解码错误 | `src/features/playback/native/transport.ts`；常驻回归待核实 |
-| 2026-12-27 | 直放续播 | 直放从头开始 | 起点只传给分片引擎 | 直放元数据就绪后定位一次 | `src/features/playback/VideoSurface.tsx` |
+| 2026-12-27 | 直放轨道和续播 | 选轨失败可能误停播放，快速重开可能读到旧进度 | 播放与选轨共用失败路径，退出回传异步执行 | 区分菜单与解码错误，按文件串行化回传与下次读取 | `src/features/playback/native/transport.ts`、`src/features/library/progress.ts`；常驻回归待核实 |
+| 2026-12-27 | 直放续播与断开 | 直放从头开始，快速断开时最后一次进度可能丢失 | 起点只传给分片引擎，断开会取消待写请求 | 直放元数据就绪后定位一次，撤销会话前有界等待本库写队列 | `src/features/playback/VideoSurface.tsx`、`src/features/library/progress.ts` |
 
 新回归的追加方式：
 

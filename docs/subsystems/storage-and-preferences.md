@@ -249,6 +249,6 @@ pnpm test:playback --scenarios tv
 `test:playback --scenarios tv` 的 `pin-lock-gate-and-settings` 覆盖启动门解锁与设置模态两段输入、
 不一致回退与冷却文案。
 
-## 直放偏好
+## 直放偏好与媒体库会话
 
-`hghubx_direct_player_v1` 保存 `auto`、`native` 或 `web`，缺失或非法时使用自动模式。
+`hghubx_direct_player_v1` 保存 `auto`、`native` 或 `web`，缺失或非法时使用自动模式。媒体库连接不持久化，连接成功后清空输入；切换服务、断开、离开媒体库时清理会话，迟到结果按请求代次丢弃。不要把服务凭据或临时条目标识纳入同步、偏好或播放历史。

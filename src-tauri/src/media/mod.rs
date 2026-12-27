@@ -82,6 +82,11 @@ pub async fn handle(path: &str, query: &str, origin: &str, range: Option<&str>) 
 }
 
 pub(crate) async fn handle_body(path: &str, query: &str, origin: &str, range: Option<&str>) -> Response<MediaBody> {
+    if path == "/seg" {
+        if let Some(id) = query.strip_prefix("library=") {
+            return crate::library::serve(id, range).await;
+        }
+    }
     let (target, preheat, skip_init, stop_prefetch) = crate::media_range::parse_route_query(query);
     if target.is_empty() {
         return respond_body(400, "text/plain", MediaBody::Static(b"missing u"), "no-store");

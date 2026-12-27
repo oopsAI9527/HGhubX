@@ -205,8 +205,12 @@ node scripts/test-ios-native-media.mjs
 按需封面解密、Range、嵌套清单和脱敏。联网测试标记为 `#[ignore]`，需要显式环境变量；
 浏览器脚本使用本地 fixture，不证明真实 CDN 或系统代理环境。
 
-## 直放租约
+## 直放租约与媒体库
+
+`library_connect`、`library_list`、`library_disconnect` 只接受用户显式配置的公网 HTTPS 服务。Rust 会话保管认证信息，严格检查来源、解析地址和重定向；不接入普通私网、明文 HTTP 或任意本机路径。前端列表只有临时条目标识、标题和文件夹标志等；`/seg?library=<id>` 在当前连接中查表，按范围读取，断开即撤销。不要将鉴权头、完整地址、会话标识写入日志。
 
 `native_player_command` 串行管理一个原生播放租约；仅接受已有的直放路由。解码端只能通过带随机能力的本地回环 `/seg?native=<session>` 访问当前租约，源站请求仍走媒体代理；关闭、替换或打开失败即撤销。除原有 iOS 和 HarmonyOS 回环用法外，不向前端开放新的通用回环地址。桌面 `native_player_frame` 按会话返回有尺寸上限的像素帧。
 
-原生轨道操作复用 `native_player_command` 的租约，动作是 `tracks`、`audio`、`subtitle`，不接受外部字幕地址。
+P1 增加 `library_playback_info` 和 `library_report_playback`，仅根据当前连接签发的文件标识反查用户、条目与播放会话；请求发往原 HTTPS 服务，断开连接会取消在途任务。前端传秒数，宿主转换为每秒一千万刻度。原生轨道操作复用 `native_player_command` 的租约，动作是 `tracks`、`audio`、`subtitle`，不接受外部字幕地址。
+
+Emby、Jellyfin 的用户名与密码仅发送至同一受检地址的登录端点，不写入本地偏好或日志；登录返回的访问令牌保留在 Rust 连接内。连接释放时尽力注销本次密码登录创建的会话；手动提供的令牌不会被注销。

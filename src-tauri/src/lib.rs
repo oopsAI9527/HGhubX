@@ -16,6 +16,7 @@ mod ios_layout;
 mod ios_media_http;
 #[cfg(target_os = "ios")]
 mod ios_media_session;
+mod library;
 mod lines;
 mod native_player;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -1008,6 +1009,11 @@ pub fn run() {
             media_http_origin,
             native_player::native_player_command,
             native_player::native_player_frame,
+            library::library_connect,
+            library::library_list,
+            library::library_disconnect,
+            library::progress::library_playback_info,
+            library::progress::library_report_playback,
             media_flv::media_flv_open,
             media_flv::media_flv_close,
             media_stats::media_rx_bytes,

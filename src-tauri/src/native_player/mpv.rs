@@ -123,6 +123,14 @@ impl Player {
 
     fn configure(&self) -> Result<(), ()> {
         // 只允许已知的文件容器，流回调另核文件头，禁止外部资源。
+        let (container, options) = if self.source.matroska {
+            (c"matroska", c"protocol_whitelist=hgdisabled")
+        } else {
+            (
+                c"mov",
+                c"protocol_whitelist=hgdisabled,enable_drefs=0,use_absolute_path=0",
+            )
+        };
         for (name, value) in [
             (c"config", c"no"),
             (c"use-filedir-conf", c"no"),
@@ -144,11 +152,8 @@ impl Player {
             (c"access-references", c"no"),
             (c"ordered-chapters", c"no"),
             (c"demuxer", c"+lavf"),
-            (c"demuxer-lavf-format", c"mov"),
-            (
-                c"demuxer-lavf-o",
-                c"protocol_whitelist=hgdisabled,enable_drefs=0,use_absolute_path=0",
-            ),
+            (c"demuxer-lavf-format", container),
+            (c"demuxer-lavf-o", options),
             (c"vo", c"libmpv"),
             (c"hwdec", c"no"),
             (c"osd-level", c"0"),

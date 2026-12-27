@@ -62,6 +62,7 @@ import TvLanInterconnect from "./TvLanInterconnect";
 import { TvPinSettingsModal, type TvPinModalMode } from "./TvPinGate";
 import { TvDanmakuSettingsModal } from "./TvDanmakuModal";
 import { EngineChoice } from "../features/playback/native/EngineChoice";
+import TvLibraryDialog from "../features/library/TvLibraryDialog";
 import { useTvActions, useTvSource } from "./TvProvider";
 import { TvModal } from "./ui";
 import {
@@ -212,6 +213,10 @@ export default memo(function SettingsPage({
   const [agreement, setAgreement] = useState(false);
   const [pinModal, setPinModal] = useState<TvPinModalMode | null>(null);
   const [danmakuModal, setDanmakuModal] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  useEffect(() => {
+    if (!active || group !== "playback") setLibraryOpen(false);
+  }, [active, group]);
   const [clearBlockedConfirm, setClearBlockedConfirm] = useState(false);
 
   const [lines, setLines] = useState<LineState | null>(null);
@@ -758,6 +763,16 @@ export default memo(function SettingsPage({
                   onClick={() => updatePlayback({ oledGuard: !playback.oledGuard })}
                 >
                   {playback.oledGuard ? tr("common.enabled") : tr("common.disabled")}
+                </button>
+              </div>
+
+              <div className="tv-pref-card tv-pref-toggle-row" data-tv-region="library-settings">
+                <div className="tv-pref-toggle-copy">
+                  <h3>{tr("library.title")}</h3>
+                  <p className="tv-pref-effect">{tr("library.services")}</p>
+                </div>
+                <button type="button" data-tv-focus="library-open" onClick={() => setLibraryOpen(true)}>
+                  {tr("library.browse")}
                 </button>
               </div>
 
@@ -1540,6 +1555,9 @@ export default memo(function SettingsPage({
         />
       )}
       {danmakuModal && <TvDanmakuSettingsModal onClose={() => setDanmakuModal(false)} />}
+      {libraryOpen && active && group === "playback" && (
+        <TvLibraryDialog key={tv.sourceKey} onClose={() => setLibraryOpen(false)} />
+      )}
 
       {clearBlockedConfirm && (
         <TvModal

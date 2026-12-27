@@ -28,6 +28,10 @@ type Props = {
   scopeKey?: string | number;
   poster?: string;          // 已处理好的封面地址（本地协议）
   autoPlay?: boolean;
+  chapters?: import("./native/tracks").Chapter[];
+  onMediaDuration?: (time: number) => void;
+  initialStartTime?: number;
+  onProgress?: (time: number) => void;
   active?: boolean;
   backgroundPlay?: boolean;
   autoPip?: boolean;
@@ -108,7 +112,7 @@ function InlineSeekRow({
 
 export default function Player({
   src, preferDirect = false, preferFlv = false, scopeKey, poster, autoPlay, active = true, backgroundPlay = false, autoPip = false, muted = false, volume = 1, rate: rateProp, onRateChange, loop = false,
-  ambientGlow = false, pictureEnhancement, mediaMeta, balanceVolume = false, onEnded, onPlaying,
+  chapters, onMediaDuration, initialStartTime, onProgress, ambientGlow = false, pictureEnhancement, mediaMeta, balanceVolume = false, onEnded, onPlaying,
   onTogglePlay, onToggleMute, controls = true, className = "", diagnosticContext = {},
 }: Props) {
   const surfaceRef = useRef<VideoHandle>(null);
@@ -346,6 +350,7 @@ export default function Player({
             preferFlv={preferFlv}
             poster={poster}
             autoPlay={!!autoPlay}
+            initialStartTime={initialStartTime}
             active={active}
             backgroundPlay={backgroundPlay}
             fadeIn={false}
@@ -358,8 +363,8 @@ export default function Player({
             balanceVolume={balanceVolume}
             diagnosticContext={surfaceDiagnosticContext}
             onClick={onSurfaceClick}
-            onTime={playbackClock.publish}
-            onDuration={setDuration}
+            onTime={time => { playbackClock.publish(time); onProgress?.(time); }}
+            onDuration={value => { setDuration(value); onMediaDuration?.(value); }}
             onPlay={() => { setPlaying(true); onTogglePlay?.(true); }}
             onPlaying={() => { setPlaying(true); leaveWaiting(); setErrMsg(""); onPlaying?.(); }}
             onPause={() => { setPlaying(false); onTogglePlay?.(false); }}
@@ -418,7 +423,7 @@ export default function Player({
                 <Button onClick={() => setControlsLocked(true)} aria-label={tr("player.lockPlaybackControls")} title={tr("player.lockPlaybackControls")} aria-pressed={false} className="pressable">
                   <ILockF size={16} />
                 </Button>
-                <TrackMenu key={src} video={surfaceRef} />
+                <TrackMenu key={src} video={surfaceRef} chapters={chapters} />
                 <Button onClick={cycleRate} aria-label={tr("player.playbackSpeedX", rate)} className="text-[12px] font-bold text-white/85 pressable tabular-nums">{rate}x</Button>
                 <VideoFitButton inline fit={videoFit} onChange={setVideoFit} />
                 {pipSupported && (

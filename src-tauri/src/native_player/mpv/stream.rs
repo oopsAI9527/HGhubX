@@ -63,6 +63,7 @@ struct Cursor {
 }
 
 pub(super) struct Source {
+    pub(super) matroska: bool,
     client: Client,
     url: Url,
     runtime: Handle,
@@ -88,7 +89,11 @@ impl Source {
             .timeout(Duration::from_secs(25))
             .build()
             .map_err(|_| ())?;
+        let matroska = crate::native_player::lease_query(session)
+            .and_then(|q| crate::library::file_type(q.strip_prefix("library=")?))
+            .is_some_and(|mime| matches!(mime, "video/x-matroska" | "video/webm"));
         Ok(Arc::new(Self {
+            matroska,
             client,
             url,
             runtime,
@@ -156,7 +161,12 @@ impl Source {
             }
             data.extend_from_slice(&chunk);
         }
-        let header_ok = start != 0 || data.get(4..8) == Some(b"ftyp");
+        let header_ok = start != 0
+            || if self.matroska {
+                data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+            } else {
+                data.get(4..8) == Some(b"ftyp")
+            };
         if data.len() != len || !header_ok {
             return Err(());
         }

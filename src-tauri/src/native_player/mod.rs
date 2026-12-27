@@ -47,6 +47,14 @@ fn direct_query(route: &str) -> Option<&str> {
     {
         return None;
     }
+    if let Some(id) = query.strip_prefix("library=") {
+        return (!id.is_empty()
+            && id.len() <= 128
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        .then_some(query);
+    }
     let target = percent_encoding::percent_decode_str(query.strip_prefix("u=")?)
         .decode_utf8()
         .ok()?;

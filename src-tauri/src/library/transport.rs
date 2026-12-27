@@ -1,0 +1,290 @@
+use super::{opaque, Checked, Kind, LibraryConfig};
+use crate::{net_pool, network_policy};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use percent_encoding::percent_decode_str;
+use reqwest::header::{self, HeaderMap, HeaderValue};
+use reqwest::{Client, Method, RequestBuilder, Response};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use url::Url;
+
+pub(super) struct Server {
+    pub base: Url,
+    pub kind: Kind,
+    pub user: Option<String>,
+    client: Client,
+    headers: HeaderMap,
+    secret: String,
+    own_login: bool,
+}
+
+// 不走系统代理，解析器没有回退路径。所有目录和媒体共用本次连接核准的地址。
+struct Pin {
+    host: String,
+    addresses: Vec<SocketAddr>,
+}
+
+impl reqwest::dns::Resolve for Pin {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let valid = name.as_str().eq_ignore_ascii_case(&self.host);
+        let addresses = self.addresses.clone();
+        Box::pin(async move {
+            if !valid {
+                let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+                return Err(Box::new(denied) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            Ok(Box::new(addresses.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+fn sensitive(text: &str) -> Checked<HeaderValue> {
+    let mut header = HeaderValue::from_str(text).map_err(|_| ())?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
+pub(super) fn identifier(value: &str) -> Checked<&str> {
+    if value.is_empty()
+        || value.len() > 128
+        || !value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Err(());
+    }
+    Ok(value)
+}
+
+fn required(value: Option<String>) -> Checked<String> {
+    value
+        .filter(|s| !s.trim().is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control))
+        .ok_or(())
+}
+
+fn auth(config: LibraryConfig, device: &str) -> Checked<(HeaderMap, Option<String>, String)> {
+    let mut headers = HeaderMap::new();
+    let version = env!("CARGO_PKG_VERSION");
+
+    let mut user = None;
+    let secret = match config.kind {
+        Kind::WebDav => {
+            let username = required(config.username)?;
+            let password = required(config.password)?;
+            if username.contains(':') {
+                return Err(());
+            }
+            let encoded = STANDARD.encode(format!("{username}:{password}"));
+            headers.insert(
+                header::AUTHORIZATION,
+                sensitive(&format!("Basic {encoded}"))?,
+            );
+            password
+        }
+        Kind::Plex => {
+            let token = required(config.token)?;
+            headers.insert("x-plex-token", sensitive(&token)?);
+            headers.insert("x-plex-client-identifier", sensitive(&device)?);
+            headers.insert("x-plex-product", HeaderValue::from_static("HGhubX"));
+            headers.insert("x-plex-version", HeaderValue::from_static(version));
+            token
+        }
+        Kind::Emby | Kind::Jellyfin => {
+            let token = required(config.token)?;
+            let id = required(config.user_id)?;
+            identifier(&id)?;
+            let client = format!(
+                r#"Client="HGhubX", Device="HGhubX", DeviceId="{device}", Version="{version}""#
+            );
+            let value = if config.kind == Kind::Emby {
+                headers.insert("x-emby-token", sensitive(&token)?);
+                format!(r#"Emby UserId="{id}", {client}"#)
+            } else {
+                if token.contains(['"', '\\', ',']) {
+                    return Err(());
+                }
+                format!(r#"MediaBrowser {client}, Token="{token}""#)
+            };
+            headers.insert(header::AUTHORIZATION, sensitive(&value)?);
+            user = Some(id);
+            token
+        }
+    };
+    Ok((headers, user, secret))
+}
+
+impl Server {
+    pub async fn connect(mut config: LibraryConfig) -> Checked<Self> {
+        let kind = config.kind;
+        if config.url.len() > 4096 || config.url.contains('\\') {
+            return Err(());
+        }
+        let mut base = network_policy::parse_target_with_mode(&config.url, true).map_err(|_| ())?;
+        if base.scheme() != "https"
+            || base.query().is_some()
+            || base.fragment().is_some()
+            || base.port() == Some(0)
+        {
+            return Err(());
+        }
+        if !base.path().ends_with('/') {
+            base.path_segments_mut().map_err(|_| ())?.push("");
+        }
+        if kind == Kind::Emby && !base.path().to_ascii_lowercase().ends_with("/emby/") {
+            base = base.join("emby/").map_err(|_| ())?;
+        }
+        let device = opaque()?;
+        let pin = Pin {
+            host: base.host_str().ok_or(())?.to_owned(),
+            addresses: network_policy::resolve_target(&base, true)
+                .await
+                .map_err(|_| ())?,
+        };
+        let builder = Client::builder()
+            .tls_backend_preconfigured(net_pool::rustls_client_config().map_err(|_| ())?)
+            .https_only(true)
+            .no_proxy()
+            .dns_resolver(Arc::new(pin))
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .no_gzip()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(22));
+        let client = net_pool::apply_transport_defaults(builder)
+            .build()
+            .map_err(|_| ())?;
+        // Only a fixed endpoint on the pinned, redirect-free client may receive
+        // the password. The server-issued token remains in this Rust session.
+        let own_login = matches!(kind, Kind::Emby | Kind::Jellyfin)
+            && config.token.as_deref().unwrap_or_default().is_empty();
+        if own_login {
+            let username = required(config.username.take())?;
+            let password = required(config.password.take())?;
+            let scheme = if kind == Kind::Emby {
+                "Emby"
+            } else {
+                "MediaBrowser"
+            };
+            let auth_header = format!(
+                r#"{scheme} Client="HGhubX", Device="HGhubX", DeviceId="{device}", Version="{}""#,
+                env!("CARGO_PKG_VERSION")
+            );
+            let target = base.join("Users/AuthenticateByName").map_err(|_| ())?;
+            let response = client
+                .post(target)
+                .header(header::AUTHORIZATION, sensitive(&auth_header)?)
+                .header(header::ACCEPT, "application/json")
+                .header(header::ACCEPT_ENCODING, "identity")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(serde_json::json!({"Username":username,"Pw":password}).to_string())
+                .send()
+                .await
+                .map_err(|_| ())?;
+            if !response.status().is_success() {
+                return Err(());
+            }
+            let result: serde_json::Value =
+                serde_json::from_slice(&read(response, 1024 * 1024, false).await?)
+                    .map_err(|_| ())?;
+            config.token = Some(result["AccessToken"].as_str().ok_or(())?.to_owned());
+            config.user_id = Some(result["User"]["Id"].as_str().ok_or(())?.to_owned());
+        }
+        let (headers, user, secret) = auth(config, &device)?;
+        Ok(Self {
+            own_login,
+            base,
+            kind,
+            user,
+            client,
+            headers,
+            secret,
+        })
+    }
+
+    pub fn request(&self, method: Method, url: Url) -> Checked<RequestBuilder> {
+        if url.origin() != self.base.origin()
+            || !url.path().starts_with(self.base.path())
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || url.as_str().len() > 8192
+        {
+            return Err(());
+        }
+        Ok(self
+            .client
+            .request(method, url)
+            .headers(self.headers.clone())
+            .header(header::ACCEPT_ENCODING, "identity"))
+    }
+
+    pub fn title(&self, raw: &str) -> Checked<String> {
+        let raw = raw.trim();
+        if raw.is_empty() || raw.len() > 2048 {
+            return Err(());
+        }
+        let decoded = percent_decode_str(raw).decode_utf8_lossy();
+        if raw.chars().any(char::is_control)
+            || decoded.contains("://")
+            || decoded.starts_with("//")
+            || decoded.contains(self.base.host_str().ok_or(())?)
+            || decoded.as_ref() == self.secret.as_str()
+            || (self.secret.len() >= 4 && decoded.contains(self.secret.as_str()))
+        {
+            return Ok("…".to_owned());
+        }
+        Ok(raw.to_owned())
+    }
+}
+
+pub(super) async fn read(mut response: Response, limit: usize, media: bool) -> Checked<Vec<u8>> {
+    if response
+        .headers()
+        .get_all(header::CONTENT_ENCODING)
+        .iter()
+        .any(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
+    {
+        return Err(());
+    }
+    let size = response.content_length();
+    if size.is_some_and(|n| n > limit as u64) {
+        return Err(());
+    }
+    let mut data = Vec::with_capacity(size.unwrap_or(0) as usize);
+    while let Some(chunk) = response.chunk().await.map_err(|_| ())? {
+        if chunk.len() > limit - data.len() {
+            return Err(());
+        }
+        if media {
+            crate::media_stats::record_rx(chunk.len() as u64);
+        }
+        data.extend_from_slice(&chunk);
+    }
+    if data.is_empty() || size.is_some_and(|n| n != data.len() as u64) {
+        return Err(());
+    }
+    Ok(data)
+}
+
+// Never log out a caller-supplied token. Best effort for logins created here,
+// including connections whose first directory request failed.
+impl Drop for Server {
+    fn drop(&mut self) {
+        if !self.own_login {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let Ok(url) = self.base.join("Sessions/Logout") else {
+            return;
+        };
+        let Ok(request) = self.request(Method::POST, url) else {
+            return;
+        };
+        runtime.spawn(async move {
+            let _ = request.timeout(Duration::from_secs(4)).send().await;
+        });
+    }
+}

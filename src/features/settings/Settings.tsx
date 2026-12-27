@@ -56,6 +56,7 @@ const SourceManager = lazy(() => import("./SourceManager"));
 const SiteCookieManagerModal = lazy(() => import("./SiteCookieManagerModal"));
 const LanInterconnect = lazy(() => import("./LanInterconnect"));
 import { EngineChoice } from "../playback/native/EngineChoice";
+const LibraryDialog = lazy(() => import("../library/LibraryDialog"));
 const UsageAgreementText = lazy(() => import("../../shared/ui/UsageAgreement").then((m) => ({ default: m.UsageAgreementText })));
 
 function IShield({ size = 16 }: { size?: number }) {
@@ -184,7 +185,7 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
     hiddenPlaybackButtons, oledGuard, setOledGuard, backgroundPlay, setBackgroundPlay, autoPip, setAutoPip,
     strictSecurity, strictSecurityReady, securityPending, setStrictSecurity,
   } = usePreferences();
-  const { favs } = useAccount();
+  const { favs, accountScope, accountGeneration } = useAccount();
   const initialGroup: SettingGroup | undefined = initialSection === "content" ? "content" : undefined;
   const [openGroups, setOpenGroups] = useState(() => new Set<SettingGroup>(initialGroup ? [initialGroup] : []));
   const [activeGroup, setActiveGroup] = useState<SettingGroup>(initialGroup ?? "general");
@@ -205,7 +206,7 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
         : openGroups.has("storage")
   );
   const history = useHistory(storageSubscribed);
-  const { capabilities, activeSource } = useSourceState();
+  const { capabilities, activeSource, lineEpoch } = useSourceState();
   const { stack } = useNavigationStack();
   const toast = useToast();
   const { preferences: contentPrefs } = useContentPreferences();
@@ -227,6 +228,10 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
   const [lineVisited, setLineVisited] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [lanOpen, setLanOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  useEffect(() => {
+    if (covered) setLibraryOpen(false);
+  }, [covered]);
   const [sourcesGroupVisited, setSourcesGroupVisited] = useState(false);
   const [lanGroupVisited, setLanGroupVisited] = useState(false);
   const [networkGroupVisited, setNetworkGroupVisited] = useState(false);
@@ -502,7 +507,7 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
       { isMobile, hasLines: capabilities.lines, hasPictureEnhance, hasAmbientGlow, hasBalanceVolume, hasUiStyle: androidUiStyleSupported, hasDynamicColor: dynamicColorSupported, hasAutoPip },
       {
         general: generalSummary,
-        playback: playbackSummary,
+        playback: `${playbackSummary} ${tr("library.title")} ${tr("library.services")}`,
         content: contentSummary,
         sources: sourceSummary,
         lan: lanSummary,
@@ -911,6 +916,14 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
           </>, clustered);
       case "playback":
         return section("playback", playbackSummary, () => <>
+            <Button onClick={() => setLibraryOpen(true)} className="ios-settings-row text-left pressable">
+              <span className="ios-setting-icon"><IFilm size={16} /></span>
+              <div className="flex-1 min-w-0">
+                <div className="text-[14px] text-on">{tr("library.title")}</div>
+                <div className="text-[12px] text-mut">{tr("library.services")}</div>
+              </div>
+              <IChevR size={15} className="text-mut" />
+            </Button>
             <div className="ios-settings-subhead">
               <span className="ios-setting-icon" aria-hidden="true"><IClock size={16} /></span>
               <span>{tr("settings.subhead.playbackCore")}</span>
@@ -1451,8 +1464,14 @@ export default function Settings({ onBack, wide, initialSection }: { onBack?: ()
       <ScrollEdgeButtons
         target={scrollRef}
         inset="page"
-        active={!covered && !about && !agreementOpen && !clearOpen && !clearLogOpen && !cookieManagerOpen && !lineOpen && !sourceOpen && !lanOpen && diagReport === null}
+        active={!covered && !about && !agreementOpen && !clearOpen && !clearLogOpen && !cookieManagerOpen && !lineOpen && !sourceOpen && !lanOpen && !libraryOpen && diagReport === null}
       />
+
+      {libraryOpen && !covered && (
+        <Suspense fallback={null}>
+          <LibraryDialog key={`${accountScope}:${accountGeneration}:${lineEpoch}`} onClose={() => setLibraryOpen(false)} />
+        </Suspense>
+      )}
 
       {cookieManagerOpen && (
         <Suspense fallback={null}>

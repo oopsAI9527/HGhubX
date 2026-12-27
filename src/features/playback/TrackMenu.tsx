@@ -6,11 +6,11 @@ import { Button } from "../../shared/ui/ios/controls";
 import { Modal } from "../../shared/ui/ios/overlays";
 import { DialogHeader } from "../../shared/ui/ui";
 import type { VideoHandle } from "./VideoSurface";
-import type { TrackKind, TrackList } from "./native/tracks";
+import type { Chapter, TrackKind, TrackList } from "./native/tracks";
 
-type Props = { video: RefObject<VideoHandle | null>; row?: boolean };
+type Props = { video: RefObject<VideoHandle | null>; chapters?: Chapter[]; row?: boolean };
 
-export function TrackMenu({ video, row }: Props) {
+export function TrackMenu({ video, chapters = [], row }: Props) {
   const [owner, setOwner] = useState<VideoHandle | null>(null);
   const [list, setList] = useState<TrackList>();
   const [failed, setFailed] = useState(false);
@@ -62,7 +62,7 @@ export function TrackMenu({ video, row }: Props) {
       </div>
     </section>;
   };
-  const entries = list?.chapters ?? [];
+  const entries = list?.chapters.length ? list.chapters : chapters;
   const title = tr("player.tracks");
   return <>
     <Button className={row ? "ios-settings-row playback-setting-row w-full" : "player-control pressable"} aria-label={title}
