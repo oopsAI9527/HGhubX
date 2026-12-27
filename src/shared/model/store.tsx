@@ -59,10 +59,10 @@ export { getHistorySnapshot, useHistory };
 export type Platform = "android" | "ios" | "windows" | "macos" | "linux" | "harmony";
 export type Theme = "dark" | "light";
 export type ThemePreference = Theme | "system";
-export type Tab = "home" | "search" | "category" | "profile";
+export type Tab = "home" | "search" | "category" | "library" | "profile";
 export type RailBucket = "ranks" | "settings";
 export type NavBucket = Tab | RailBucket;
-export const NAV_BUCKETS: readonly NavBucket[] = ["home", "search", "category", "profile", "ranks", "settings"];
+export const NAV_BUCKETS: readonly NavBucket[] = ["home", "search", "category", "library", "profile", "ranks", "settings"];
 
 function limitNavStack(bucket: NavBucket, pages: Page[]): Page[] {
   if (pages.length <= 8) return pages;
@@ -73,7 +73,7 @@ function limitNavStack(bucket: NavBucket, pages: Page[]): Page[] {
 }
 
 function createEmptyNavStacks(): Record<NavBucket, Page[]> {
-  return { home: [], search: [], category: [], profile: [], ranks: [], settings: [] };
+  return { home: [], search: [], category: [], library: [], profile: [], ranks: [], settings: [] };
 }
 
 /** 播放页上下文：ids 是来源列表，index 是当前条目。 */
@@ -317,7 +317,7 @@ function loadPersistWithMeta(): LoadedPersist {
       }
     } catch { /* ignore */ }
     const fsIdleSecs = [0, 3, 5, 10].includes(p.fsIdleSecs) ? p.fsIdleSecs : DEFAULTS.fsIdleSecs;
-    const startupTab: Tab = (["home", "search", "category", "profile"] as Tab[]).includes(p.startupTab) ? p.startupTab : "home";
+    const startupTab: Tab = (["home", "search", "category", "library", "profile"] as Tab[]).includes(p.startupTab) ? p.startupTab : "home";
     const ambientGlow = p.ambientGlow === true;
     const balanceVolume = p.balanceVolume === true;
     const enhanceMode = normalizeEnhanceMode(p.enhanceMode) ?? "off";
@@ -1605,7 +1605,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setP((s) => ({ ...s, idleControlsTransparency: normalizeIdleControlsTransparency(percent) }));
   }, []);
   const setStartupTab = useCallback((t: Tab) => {
-    setP((s) => ({ ...s, startupTab: (["home", "search", "category", "profile"] as Tab[]).includes(t) ? t : "home" }));
+    setP((s) => ({ ...s, startupTab: (["home", "search", "category", "library", "profile"] as Tab[]).includes(t) ? t : "home" }));
   }, []);
   const setAmbientGlow = useCallback((on: boolean) => {
     setP((s) => ({ ...s, ambientGlow: on }));

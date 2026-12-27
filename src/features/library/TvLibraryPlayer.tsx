@@ -38,7 +38,13 @@ function Progress({ clock, duration, toggle }: { clock: PlaybackClock; duration:
   );
 }
 
-export default function TvLibraryPlayer({ item, onBack }: { item: LibraryItem & { info: PlaybackInfo }; onBack: () => void }) {
+type Props = { item: LibraryItem & { info: PlaybackInfo }; onBack: () => void };
+
+export default function TvLibraryPlayer(props: Props) {
+  return <PlaybackSession key={props.item.id} {...props} />;
+}
+
+function PlaybackSession({ item, onBack }: Props) {
   const report = useLibraryProgress(item);
   const video = useRef<VideoHandle>(null);
   const primary = useRef<HTMLButtonElement>(null);

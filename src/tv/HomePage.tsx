@@ -1,6 +1,4 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent } from "react";
-import TvLibraryDialog from "../features/library/TvLibraryDialog";
-import { ILayers } from "../shared/ui/icons";
 import { api, catalogSortDefaultKey } from "../shared/api/api";
 import { N_, tr, useLocale, type MessageKey } from "../shared/i18n";
 import { useContentPreferences } from "../shared/model/contentPreferences";
@@ -108,7 +106,6 @@ export default memo(function HomePage({ onOpen, active = true }: { onOpen: (cont
   const locale = useLocale();
   const { source, sourceKey, activeSource, sourceState, error: providerError } = useTvSource();
   const library = useTvLibrary(active);
-  const [libraryOpen, setLibraryOpen] = useState(false);
   const { blockReason, revision } = useContentPreferences();
   const [rows, setRows] = useState<HomeRow[]>([]);
   const [loadError, setErrorState] = useState<(TvDisplayError & { identity: string }) | null>(null);
@@ -287,13 +284,7 @@ export default memo(function HomePage({ onOpen, active = true }: { onOpen: (cont
 
   return (
     <>
-      <div className="tv-home-heading" data-tv-region="home-actions">
-        <header className="tv-page-heading"><h1>{tr("nav.home")}</h1></header>
-        <button data-tv-focus="home-media-library" aria-haspopup="dialog" onClick={() => setLibraryOpen(true)}>
-          <ILayers size={20} />{tr("library.title")}
-        </button>
-      </div>
-      {active && libraryOpen && <TvLibraryDialog key={sourceKey} onClose={() => setLibraryOpen(false)} />}
+      <header className="tv-page-heading"><h1>{tr("nav.home")}</h1></header>
       <HomeSpotlight store={spotlightStore} spotlightMap={spotlightMap} defaultSpotlight={defaultSpotlight} />
       {canHome && (busy || error || visibleRows.length === 0) && (
         <TvStatus

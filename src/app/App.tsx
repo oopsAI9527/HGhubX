@@ -59,7 +59,7 @@ import { DuoSeatedDeckContext, HomeNavIdleContext, type HomeNavIdle } from "../f
 import { Empty, ToastHost } from "../shared/ui/ui";
 import ErrorBoundary from "../shared/ui/ErrorBoundary";
 import { tracePlayback } from "../shared/diagnostics/playbackDiagnostics";
-import { IGrid, IGridF, IHome, IHomeF, ISearch, ISearchF, IUser, IUserF } from "../shared/ui/icons";
+import { IFilm, IGrid, IGridF, IHome, IHomeF, ISearch, ISearchF, IUser, IUserF } from "../shared/ui/icons";
 import { useAndroidMd3Enabled } from "../shared/lib/dynamicColor";
 import { isNativePipActive, subscribeNativePip } from "../features/playback/nativePip";
 import { isVideoInWebPip, subscribeWebPip } from "../features/playback/webPip";
@@ -90,6 +90,8 @@ const RankPage = lazy(() => loadSearch().then(module => ({ default: module.RankP
 const loadCategory = () => import("../features/category/Category");
 const LazyCategory = lazy(loadCategory);
 const ChannelPage = lazy(() => loadCategory().then(module => ({ default: module.ChannelPage })));
+const loadLibrary = () => import("../features/library/LibraryPage");
+const LazyLibrary = lazy(loadLibrary);
 const loadProfile = () => import("../features/account/Profile");
 const LazyProfile = lazy(loadProfile);
 const loadSettings = () => import("../features/settings/Settings");
@@ -98,6 +100,7 @@ const LazySettingsPage = lazy(loadSettings);
 // Only warm code chunks on idle. Never mount pages, start IPC or cache a failed import.
 let WarmSearch: typeof import("../features/search/Search").default | undefined;
 let WarmCategory: typeof import("../features/category/Category").default | undefined;
+let WarmLibrary: typeof import("../features/library/LibraryPage").default | undefined;
 let WarmProfile: typeof import("../features/account/Profile").default | undefined;
 let WarmSettingsPage: typeof import("../features/settings/Settings").default | undefined;
 
@@ -107,11 +110,12 @@ function useWarmRootTabs(active: boolean, availableTabs: readonly Tab[]) {
   const canProfile = availableTabs.includes("profile");
   useEffect(() => {
     if (!active) return;
-    if ((!canSearch || WarmSearch) && (!canCategory || WarmCategory) && (!canProfile || WarmProfile)) return;
+    if ((!canSearch || WarmSearch) && (!canCategory || WarmCategory) && WarmLibrary && (!canProfile || WarmProfile)) return;
     let idle: number | undefined;
     const warm = () => {
       if (canSearch && !WarmSearch) void loadSearch().then(module => { WarmSearch = module.default; }).catch(() => {});
       if (canCategory && !WarmCategory) void loadCategory().then(module => { WarmCategory = module.default; }).catch(() => {});
+      if (!WarmLibrary) void loadLibrary().then(module => { WarmLibrary = module.default; }).catch(() => {});
       if (canProfile && !WarmProfile) void loadProfile().then(module => { WarmProfile = module.default; }).catch(() => {});
     };
     const delay = window.setTimeout(() => {
@@ -204,7 +208,7 @@ function useAvailableTabs(): readonly Tab[] {
     if (canHome) tabs.push("home");
     if (canSearch) tabs.push("search");
     if (canCategory) tabs.push("category");
-    tabs.push("profile");
+    tabs.push("library", "profile");
     return tabs;
   }, [canHome, canSearch, canCategory]);
 }
@@ -268,6 +272,7 @@ const TabBar = memo(function TabBar({ swipe, homeIdle, duoEdge = "bottom", navRa
     { key: "home", label: tr("nav.home"), Icon: IHome, Active: IHomeF },
     { key: "search", label: tr("common.search"), Icon: ISearch, Active: ISearchF },
     { key: "category", label: tr("nav.categories"), Icon: IGrid, Active: IGridF },
+    { key: "library", label: tr("library.title"), Icon: IFilm, Active: IFilm },
     { key: "profile", label: tr("nav.profile"), Icon: IUser, Active: IUserF },
   ] as const;
   const duoVertical = duoEdge === "right" || duoEdge === "left";
@@ -1105,6 +1110,20 @@ const CategoryTabPane = memo(function CategoryTabPane({ sourceScope, active, wid
   );
 });
 
+const LibraryTabPane = memo(function LibraryTabPane({ active, onHome }: {
+  active: boolean;
+  /** Passed by MainTabs so React.memo re-renders on locale switches. */
+  locale: string;
+  onHome?: () => void;
+}) {
+  const [LibraryPage] = useState(() => WarmLibrary ?? LazyLibrary);
+  return (
+    <ErrorBoundary name="tab:library" edition="standard" onHome={onHome}>
+      <Suspense fallback={<PageLoading />}><LibraryPage active={active} /></Suspense>
+    </ErrorBoundary>
+  );
+});
+
 const ProfileTabPane = memo(function ProfileTabPane({ sourceScope, active, wide, onHome }: {
   sourceScope: string;
   active: boolean;
@@ -1146,6 +1165,7 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
   let visited = visitedState.tabs;
   if (visitedState.scope !== sourceScope) {
     const nextTabs = new Set<Tab>();
+    if (visited.has("library")) nextTabs.add("library");
     if (pageActive && availableTabs.includes(tab)) nextTabs.add(tab);
     visited = nextTabs;
     setVisitedState({ scope: sourceScope, tabs: nextTabs });
@@ -1154,7 +1174,7 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
     if (pageActive && availableTabs.includes(tab)) {
       setVisitedState((previous) => {
         if (previous.scope === sourceScope && previous.tabs.has(tab)) return previous;
-        const nextTabs = previous.scope === sourceScope ? new Set(previous.tabs) : new Set<Tab>();
+        const nextTabs = previous.scope === sourceScope ? new Set(previous.tabs) : new Set<Tab>(previous.tabs.has("library") ? ["library"] : []);
         nextTabs.add(tab);
         return { scope: sourceScope, tabs: nextTabs };
       });
@@ -1323,7 +1343,7 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
 
   useEffect(() => {
     const cleanups: (() => void)[] = [];
-    for (const key of ["search", "category", "profile"] as const) {
+    for (const key of ["search", "category", "library", "profile"] as const) {
       const pane = localPaneElsRef.current[key];
       if (!pane) continue;
       const onScroll = (e: Event) => {
@@ -1348,7 +1368,7 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
   useLayoutEffect(() => {
     const inSwipe = swiping ? swipeVisual.visibleTabs : [];
     const panes = localPaneElsRef.current;
-    for (const key of ["home", "search", "category", "profile"] as const) {
+    for (const key of ["home", "search", "category", "library", "profile"] as const) {
       const el = panes[key];
       if (!el) continue;
       const shouldBeInert = covered || (tab !== key && !warmTabsRef.current.has(key) && !inSwipe.includes(key));
@@ -1432,6 +1452,7 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
     home: (node) => { localPaneElsRef.current.home = node; if (swipeRef.current) swipeRef.current.panesRef.current.home = node; },
     search: (node) => { localPaneElsRef.current.search = node; if (swipeRef.current) swipeRef.current.panesRef.current.search = node; },
     category: (node) => { localPaneElsRef.current.category = node; if (swipeRef.current) swipeRef.current.panesRef.current.category = node; },
+    library: (node) => { localPaneElsRef.current.library = node; if (swipeRef.current) swipeRef.current.panesRef.current.library = node; },
     profile: (node) => { localPaneElsRef.current.profile = node; if (swipeRef.current) swipeRef.current.panesRef.current.profile = node; },
   }), []);
 
@@ -1476,6 +1497,7 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
       <div ref={paneRefs.home} data-tab-pane="home" data-visited={visited.has("home") ? "true" : undefined} data-tab-enter={paneEnterAttr("home")} data-tab-exit={paneExitAttr("home")} onAnimationEnd={(e) => handlePaneAnimationEnd("home", e)} className={paneClass("home")} inert={covered || (tab !== "home" && !isWarmPane("home"))} aria-hidden={!pageActive || tab !== "home"}>{mounted("home") && <HomeTabPane sourceScope={sourceScope} active={pageActive && tab === "home" && !swiping} bottomInset={bottomInset} locale={locale} onHome={defaultTab !== "home" ? goDefaultTab : undefined} />}</div>
       <div ref={paneRefs.search} data-tab-pane="search" data-visited={visited.has("search") ? "true" : undefined} data-tab-enter={paneEnterAttr("search")} data-tab-exit={paneExitAttr("search")} onAnimationEnd={(e) => handlePaneAnimationEnd("search", e)} className={`${paneClass("search")} duo-page-safe-pad`} inert={covered || (tab !== "search" && !isWarmPane("search"))} aria-hidden={!pageActive || tab !== "search"}>{mounted("search") && <SearchTabPane sourceScope={sourceScope} active={pageActive && tab === "search" && !swiping} wide={wide} locale={locale} onHome={defaultTab !== "search" ? goDefaultTab : undefined} />}</div>
       <div ref={paneRefs.category} data-tab-pane="category" data-visited={visited.has("category") ? "true" : undefined} data-tab-enter={paneEnterAttr("category")} data-tab-exit={paneExitAttr("category")} onAnimationEnd={(e) => handlePaneAnimationEnd("category", e)} className={`${paneClass("category")} duo-page-safe-pad`} inert={covered || (tab !== "category" && !isWarmPane("category"))} aria-hidden={!pageActive || tab !== "category"}>{mounted("category") && <CategoryTabPane sourceScope={sourceScope} active={pageActive && tab === "category" && !swiping} wide={wide} locale={locale} onHome={defaultTab !== "category" ? goDefaultTab : undefined} />}</div>
+      <div ref={paneRefs.library} data-tab-pane="library" data-visited={visited.has("library") ? "true" : undefined} data-tab-enter={paneEnterAttr("library")} data-tab-exit={paneExitAttr("library")} onAnimationEnd={(e) => handlePaneAnimationEnd("library", e)} className={`${paneClass("library")} duo-page-safe-pad`} inert={covered || (tab !== "library" && !isWarmPane("library"))} aria-hidden={!pageActive || tab !== "library"}>{mounted("library") && <LibraryTabPane active={pageActive && tab === "library" && !swiping} locale={locale} onHome={defaultTab !== "library" ? goDefaultTab : undefined} />}</div>
       <div ref={paneRefs.profile} data-tab-pane="profile" data-visited={visited.has("profile") ? "true" : undefined} data-tab-enter={paneEnterAttr("profile")} data-tab-exit={paneExitAttr("profile")} onAnimationEnd={(e) => handlePaneAnimationEnd("profile", e)} className={`${paneClass("profile")} duo-page-safe-pad`} inert={covered || (tab !== "profile" && !isWarmPane("profile"))} aria-hidden={!pageActive || tab !== "profile"}>{mounted("profile") && <ProfileTabPane sourceScope={sourceScope} active={pageActive && tab === "profile" && !swiping} wide={wide} locale={locale} onHome={defaultTab !== "profile" ? goDefaultTab : undefined} />}</div>
     </LayerBox>
   );
@@ -1640,7 +1662,7 @@ const AppBody = memo(function AppBody({ sourceOverlayOpen, onOpenSourceSwitcher 
       if (e.key === "Escape") { if (runBack()) return; if (sourceOverlayOpen) { closeQuickOverlay(); return; } if (fs) { setFs(false); return; } if (getFullscreenElement()) { void exitDocumentFullscreen().catch(() => {}); return; } if (stack.length) pop(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
       if (e.key === "/" && availableTabs.includes("search")) { e.preventDefault(); setTab("search", "root"); return; }
-      if (["1", "2", "3", "4"].includes(e.key) && !e.repeat) {
+      if (["1", "2", "3", "4", "5"].includes(e.key) && !e.repeat) {
         const next = availableTabs[Number(e.key) - 1];
         if (next) setTab(next);
       }
@@ -1875,11 +1897,12 @@ const ShellInner = memo(function ShellInner({ collapsed, theater, portraitDocked
       if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.isComposing) return;
       if (sourceOverlayOpen || t?.closest?.('[role="dialog"], [role="menu"]')) return;
       if (e.key === "/" && availableTabs.includes("search")) { e.preventDefault(); setTab("search", "root"); return; }
-      if (["1", "2", "3", "4"].includes(e.key) && !e.repeat) {
+      if (["1", "2", "3", "4", "5"].includes(e.key) && !e.repeat) {
         if (stack.length > 0 && topStackKind === "feed") return;
         const targets: (() => void)[] = [];
         if (capabilities.home) targets.push(() => setTab("home"));
         if (canCategory) targets.push(() => setTab("category"));
+        targets.push(() => setTab("library"));
         targets.push(() => setTab("profile"));
         if (capabilities.catalog.rankings) {
           targets.push(() => { if (railBucket !== "ranks" || stack.length > 1) openRootPage({ kind: "ranks" }); });

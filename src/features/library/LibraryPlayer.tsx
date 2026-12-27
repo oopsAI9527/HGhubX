@@ -11,7 +11,13 @@ import { useDialogFocusTrap } from "../../shared/ui/ios/dialogFocus";
 import Player from "../playback/Player";
 import { librarySrc, type LibraryItem } from "./useLibrary";
 
-export default function LibraryPlayer({ item, onBack }: { item: LibraryItem & { info: PlaybackInfo }; onBack: () => void }) {
+type Props = { item: LibraryItem & { info: PlaybackInfo }; onBack: () => void };
+
+export default function LibraryPlayer(props: Props) {
+  return <PlaybackSession key={props.item.id} {...props} />;
+}
+
+function PlaybackSession({ item, onBack }: Props) {
   const report = useLibraryProgress(item);
   const root = useRef<HTMLElement>(null);
   const { muted, setMuted, volume } = usePlaybackAudio();

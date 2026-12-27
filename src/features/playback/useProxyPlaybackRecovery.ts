@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { LOCAL } from "../../shared/api/api";
 
 type Activity = {
   isActive: () => boolean;
@@ -59,7 +60,11 @@ export function useProxyPlaybackRecovery(
   }, [videoRef]);
 
   useEffect(() => {
-    const onProxyChanged = () => retry("proxy_changed");
+    const onProxyChanged = () => {
+      // 媒体库使用独立的无代理连接，普通源代理变更不应重载直放流。
+      if (latest.current.src.startsWith(`${LOCAL}/seg?library=`)) return;
+      retry("proxy_changed");
+    };
     window.addEventListener("hg:proxy-changed", onProxyChanged);
     return () => window.removeEventListener("hg:proxy-changed", onProxyChanged);
   }, [retry]);

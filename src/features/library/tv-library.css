@@ -1,4 +1,5 @@
-[data-tv-modal="media-library"] .tv-modal-head h2 {
+.tv-media-library .tv-page-heading { padding-right: 0; }
+.tv-media-library h1 {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -46,18 +47,25 @@
   height: 1px;
   overflow: hidden;
 }
-.tv-home-heading,
-.tv-home-heading > button {
-  display: flex;
-  align-items: center;
+.tv-library-saved { margin-bottom: 1.2rem; }
+.tv-library-saved h2 { margin: .4rem 0; font-size: 1.1rem; }
+.tv-library-server {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: .6rem;
+  margin-bottom: .4rem;
 }
-.tv-home-heading > button {
-  margin-left: 1.2rem;
-  min-height: 2.15rem;
-  padding: .28rem .85rem;
-  border-radius: 999px;
+.tv-library-server > button:first-child { display: flex; align-items: center; }
+.tv-library-server span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
 }
-.tv-home-heading > button svg { margin-right: .45rem; }
+.tv-library-server small { margin: 0 .65rem; opacity: .8; }
+[data-tv-modal="library-remove"] p { overflow-wrap: anywhere; }
 .tv-library-actions { margin: .55rem 0 .75rem; }
 [data-tv-region="library-items"] > button > span > * {
   display: block;
@@ -71,5 +79,3 @@
   font-weight: normal;
   opacity: .8;
 }
-.tv-home-heading { padding-right: 14.5rem; }
-.tv-home-heading > .tv-page-heading { padding-right: 0; }

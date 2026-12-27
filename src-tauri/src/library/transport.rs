@@ -15,8 +15,11 @@ pub(super) struct Server {
     pub user: Option<String>,
     client: Client,
     headers: HeaderMap,
-    secret: String,
-    own_login: bool,
+    pub(super) secret: String,
+    pub(super) own_login: bool,
+    pub(super) retained: std::sync::atomic::AtomicBool,
+    pub(super) device: String,
+    pub(super) dav_user: Option<String>,
 }
 
 // 不走系统代理，解析器没有回退路径。所有目录和媒体共用本次连接核准的地址。
@@ -123,7 +126,7 @@ fn auth(config: LibraryConfig, device: &str) -> Checked<(HeaderMap, Option<Strin
 }
 
 impl Server {
-    pub async fn connect(mut config: LibraryConfig) -> Checked<Self> {
+    pub async fn connect(mut config: LibraryConfig, device: Option<String>) -> Checked<Self> {
         let kind = config.kind;
         if config.url.len() > 4096 || config.url.contains('\\') {
             return Err(());
@@ -142,7 +145,10 @@ impl Server {
         if kind == Kind::Emby && !base.path().to_ascii_lowercase().ends_with("/emby/") {
             base = base.join("emby/").map_err(|_| ())?;
         }
-        let device = opaque()?;
+        let device = match device {
+            Some(id) => id,
+            None => opaque()?,
+        };
         let pin = Pin {
             host: base.host_str().ok_or(())?.to_owned(),
             addresses: network_policy::resolve_target(&base, true)
@@ -163,7 +169,7 @@ impl Server {
             .build()
             .map_err(|_| ())?;
         // Only a fixed endpoint on the pinned, redirect-free client may receive
-        // the password. The server-issued token remains in this Rust session.
+        // the password. Only the issued token can be retained after explicit save.
         let own_login = matches!(kind, Kind::Emby | Kind::Jellyfin)
             && config.token.as_deref().unwrap_or_default().is_empty();
         if own_login {
@@ -198,9 +204,17 @@ impl Server {
             config.token = Some(result["AccessToken"].as_str().ok_or(())?.to_owned());
             config.user_id = Some(result["User"]["Id"].as_str().ok_or(())?.to_owned());
         }
+        let dav_user = if kind == Kind::WebDav {
+            config.username.clone()
+        } else {
+            None
+        };
         let (headers, user, secret) = auth(config, &device)?;
         Ok(Self {
             own_login,
+            device,
+            dav_user,
+            retained: std::sync::atomic::AtomicBool::new(false),
             base,
             kind,
             user,
@@ -279,7 +293,7 @@ pub(super) async fn read(mut response: Response, limit: usize, media: bool) -> C
 // including connections whose first directory request failed.
 impl Drop for Server {
     fn drop(&mut self) {
-        if !self.own_login {
+        if !self.own_login || self.retained.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {

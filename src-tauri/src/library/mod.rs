@@ -1,6 +1,7 @@
 //! 独立媒体库：IPC 仅签发不透明标识，条目与鉴权客户端一起随连接撤销。
-pub(crate) mod progress;
 mod catalog;
+pub(crate) mod progress;
+pub(crate) mod saved;
 mod stream;
 mod transport;
 mod webdav;
@@ -22,7 +23,7 @@ const MAX_TARGETS: usize = 16_384;
 const MAX_URL_BYTES: usize = 4 * 1024 * 1024;
 type Checked<T> = Result<T, ()>;
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Emby,
@@ -84,6 +85,8 @@ struct Entry {
 }
 
 struct Session {
+    saved_id: Option<String>,
+    titles: HashMap<String, String>,
     server: Arc<Server>,
     // 断开时发送端随会话销毁，唤醒并取消尚在收包的请求。
     cancel: watch::Sender<()>,
@@ -150,6 +153,9 @@ impl Session {
                 self.ids.insert(key, id.clone());
                 id
             };
+            if !folder {
+                self.titles.insert(id.clone(), title.clone());
+            }
             items.push(LibraryItem {
                 id,
                 title,
@@ -163,14 +169,22 @@ impl Session {
 
 #[tauri::command]
 pub async fn library_connect(config: LibraryConfig) -> Result<String, String> {
+    register(prepare(config, None).await?)
+}
+
+async fn prepare(config: LibraryConfig, device: Option<String>) -> Result<Session, String> {
     let _slot = LIST_SLOTS.acquire().await.map_err(|_| failed())?;
     if sessions().len() >= MAX_SESSIONS {
         return Err(failed());
     }
-    let server = Server::connect(config).await.map_err(|_| failed())?;
+    let server = Server::connect(config, device)
+        .await
+        .map_err(|_| failed())?;
     // 连通不等于鉴权成功。先解析根目录；首次打开直接交付本次结果。
     let page = server.list(None, 0, None).await.map_err(|_| failed())?;
     let mut connection = Session {
+        saved_id: None,
+        titles: HashMap::new(),
         server: Arc::new(server),
         cancel: watch::channel(()).0,
         first: None,
@@ -184,6 +198,10 @@ pub async fn library_connect(config: LibraryConfig) -> Result<String, String> {
             .publish(page.rows, page.more)
             .map_err(|_| failed())?,
     );
+    Ok(connection)
+}
+
+fn register(connection: Session) -> Result<String, String> {
     let id = opaque().map_err(|_| failed())?;
     let mut all = sessions();
     if all.len() >= MAX_SESSIONS || all.contains_key(&id) {

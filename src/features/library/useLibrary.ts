@@ -1,7 +1,8 @@
 import { drainProgress, playbackInfo, type PlaybackInfo } from "./progress";
 import { invoke } from "@tauri-apps/api/core";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { tracePlayback } from "../../shared/diagnostics/playbackDiagnostics";
+import { STORAGE_KEYS } from "../../shared/storage/storage";
 import { LOCAL } from "../../shared/api/api";
 import { formatNamedError, N_, tr, useLocale } from "../../shared/i18n";
 
@@ -42,7 +43,12 @@ const directory = (item?: LibraryItem): Directory => ({
 });
 
 const MAX_SERVERS = 8;
-type Server = { id: string; kind: Kind; path: Directory[]; fromAggregate: boolean };
+function readLast() {
+  try { return localStorage.getItem(STORAGE_KEYS.lastLibrary); } catch { return null; }
+}
+type Saved = { id: string; name: string; kind: Kind };
+type Recent = LibraryItem & { resume: number; duration?: number; at: number };
+type Server = { savedId?: string; name?: string; id: string; kind: Kind; path: Directory[]; fromAggregate: boolean };
 type Selection = { id: string; index: number };
 
 function aggregateRoot(servers: Server[], names: string[], selection: Selection | null) {
@@ -99,7 +105,18 @@ function release(session: string) {
   void drainProgress(session).then(() => invoke("library_disconnect", { session })).catch(() => {});
 }
 
-export function useLibrary(onClose: () => void) {
+export function useLibrary(onClose: () => void, enabled = true) {
+  const [saved, setSaved] = useState<Saved[]>([]);
+  const [editing, setEditing] = useState("");
+  const [serverName, setServerName] = useState("");
+  const [saveEnabled, setSaveEnabled] = useState(true);
+  const [savedBusy, setSavedBusy] = useState(true);
+  const [savedError, setSavedError] = useState(false);
+  const [recent, setRecent] = useState<Recent[]>([]);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const initialized = useRef(false);
+  const restored = useRef(false);
   const [tokenLogin, setTokenLogin] = useState(false);
   const [draft, setDraft] = useState(() => blank("emby"));
   const [servers, setServers] = useState<Server[]>([]);
@@ -110,15 +127,20 @@ export function useLibrary(onClose: () => void) {
   const [opening, setOpening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<"library.invalidUrl" | "library.connectFailed" | null>(null);
-  // 界面只拿本次打开期间的序号，宿主句柄不参与展示，也不保存连接配置。
+  // 临时连接序号与持久化标识分离，凭据不进入前端存储。
   const serial = useRef(0);
   const sessions = useRef(new Map<string, string>());
   const pending = useRef<{ id: string } | null>(null);
   const locale = useLocale();
-  const connections = useMemo(() => servers.map(({ id, kind }) => ({
-    id, name: `${tr(services.find(service => service.value === kind)!.label)} ${id}`,
+  const connections = useMemo(() => servers.map(({ id, kind, name, savedId }) => ({
+    id, savedId, name: name || `${tr(services.find(service => service.value === kind)!.label)} ${id}`,
   })), [servers, locale]);
   const active = servers.find(server => server.id === activeId);
+  useEffect(() => {
+    if (active?.savedId) {
+      try { localStorage.setItem(STORAGE_KEYS.lastLibrary, active.savedId); } catch { /* optional */ }
+    }
+  }, [active?.savedId]);
   const form = adding || !servers.length;
   const aggregate = useMemo(() => !form && !activeId
     ? aggregateRoot(servers, connections.map(connection => connection.name), selection)
@@ -145,6 +167,9 @@ export function useLibrary(onClose: () => void) {
   }
 
   function clearForm(kind: Kind) {
+    setEditing("");
+    setServerName("");
+    setSaveEnabled(kind !== "webdav");
     setTokenLogin(false);
     setDraft(blank(kind));
     setFormError(null);
@@ -158,6 +183,8 @@ export function useLibrary(onClose: () => void) {
 
   function leave() {
     releaseAll();
+    initialized.current = false;
+    restored.current = false;
     setBusy(false);
     setOpening(false);
     setPlaying(null);
@@ -172,6 +199,7 @@ export function useLibrary(onClose: () => void) {
     window.addEventListener("pagehide", leave);
     return () => {
       window.removeEventListener("pagehide", leave);
+      initialized.current = false;
       releaseAll();
     };
   }, []);
@@ -225,7 +253,7 @@ export function useLibrary(onClose: () => void) {
   }
 
   function addServer() {
-    if (form || sessions.current.size >= MAX_SERVERS) return;
+    if (pending.current || sessions.current.size >= MAX_SERVERS) return;
     invalidate();
     setPlaying(null);
     clearForm("emby");
@@ -234,6 +262,7 @@ export function useLibrary(onClose: () => void) {
 
   function cancelAdd() {
     if (adding) switchServer(activeId);
+    else clearForm("emby");
   }
 
   function disconnect(id: string) {
@@ -266,40 +295,137 @@ export function useLibrary(onClose: () => void) {
     setDraft(prev => ({ ...prev, [field]: value }));
   }
 
-  async function connect() {
-    if (!form || pending.current || sessions.current.size >= MAX_SERVERS) return;
-    const url = draft.url.trim();
-    if (!validAddress(url)) {
-      setFormError(N_("library.invalidUrl"));
-      return;
-    }
+  function attach(handle: string, kind: Kind, name: string, savedId?: string) {
+    const old = savedId && servers.find(server => server.savedId === savedId);
+    const id = old ? old.id : String(++serial.current);
+    const previous = sessions.current.get(id);
+    if (previous) release(previous);
+    const server: Server = { id, kind, name, savedId, path: [directory()], fromAggregate: false };
+    sessions.current.set(id, handle);
+    setServers(prev => [...prev.filter(entry => entry.id !== id), server]);
+    setActiveId(id);
+    setAdding(false);
+    clearForm(kind);
+    invalidate();
+    void read(server);
+  }
+
+  async function connectSaved(id: string, entries = saved) {
+    const record = entries.find(entry => entry.id === id);
+    if (!record || pending.current) return;
+    const live = servers.find(entry => entry.savedId === id);
+    if (live) { switchServer(live.id); return; }
+    if (sessions.current.size >= MAX_SERVERS) return;
     const request = begin("");
     setFormError(null);
     try {
-      const config = { ...draft, url, userId: draft.userId.trim(), token: draft.token.trim() };
-      const handle = await invoke<string>("library_connect", { config });
-      if (typeof handle !== "string" || !handle) {
-        if (request === pending.current) setFormError(N_("library.connectFailed"));
-        return;
-      }
-      if (request !== pending.current) {
-        release(handle);
-        return;
-      }
-      const id = String(++serial.current);
-      const server: Server = { id, kind: draft.kind, path: [directory()], fromAggregate: false };
-      sessions.current.set(id, handle);
-      setServers(prev => [...prev, server]);
-      setActiveId(id);
-      setAdding(false);
-      clearForm(draft.kind);
-      invalidate();
-      void read(server);
+      const handle = await invoke<string>("library_saved_connect", { id });
+      if (request !== pending.current) { release(handle); return; }
+      attach(handle, record.kind, record.name, id);
     } catch {
       if (request === pending.current) setFormError(N_("library.connectFailed"));
-    } finally {
-      if (request === pending.current) invalidate();
+    } finally { if (request === pending.current) invalidate(); }
+  }
+
+  useEffect(() => {
+    if (!enabled || initialized.current || restored.current) return;
+    initialized.current = true;
+    let disposed = false;
+    setSavedBusy(true);
+    void invoke<Saved[]>("library_saved_list").then(entries => {
+      if (disposed) return;
+      setSaved(entries);
+      setSavedError(false);
+      const last = readLast();
+      const first = entries.find(entry => entry.id === last) ?? entries[0];
+      if (!restored.current && first && !sessions.current.size && !pending.current) void connectSaved(first.id, entries);
+      restored.current = true;
+    }).catch(() => { if (!disposed) setSavedError(true); })
+      .finally(() => { if (!disposed) setSavedBusy(false); });
+    return () => { disposed = true; initialized.current = false; };
+  }, [enabled]);
+
+  useEffect(() => {
+    if (!active?.savedId || playing || !enabled || adding || current?.parent) {
+      setRecent([]);
+      setHistoryFailed(false);
+      return;
     }
+    const session = sessions.current.get(active.id);
+    if (!session) return;
+    let disposed = false;
+    setRecent([]);
+    setHistoryFailed(false);
+    void drainProgress(session).then(() => invoke<Recent[]>("library_recent", { session }))
+      .then(items => { if (!disposed) setRecent(items); })
+      .catch(() => { if (!disposed) setHistoryFailed(true); });
+    return () => { disposed = true; };
+  }, [active?.id, active?.savedId, playing, enabled, adding, current?.parent, historyVersion]);
+
+  function editSaved(id: string) {
+    const record = saved.find(entry => entry.id === id);
+    if (!record || pending.current) return;
+    clearForm(record.kind);
+    setServerName(record.name);
+    setEditing(id);
+    setSaveEnabled(true);
+    setAdding(true);
+  }
+
+  async function removeSaved(id: string) {
+    if (pending.current || savedBusy) return;
+    setSavedBusy(true);
+    try {
+      await invoke("library_saved_remove", { id });
+      const live = servers.find(entry => entry.savedId === id);
+      if (live) disconnect(live.id);
+      setSaved(prev => prev.filter(entry => entry.id !== id));
+      if (editing === id) clearForm("emby");
+      setSavedError(false);
+    } catch { setSavedError(true); }
+    finally { setSavedBusy(false); }
+  }
+
+  async function connect() {
+    if (!form || pending.current || savedBusy || sessions.current.size >= MAX_SERVERS) return;
+    const url = draft.url.trim();
+    if (!validAddress(url)) { setFormError(N_("library.invalidUrl")); return; }
+    const request = begin("");
+    setFormError(null);
+    const name = serverName.trim() || tr(services.find(service => service.value === draft.kind)!.label);
+    try {
+      const config = { ...draft, url, userId: draft.userId.trim(), token: draft.token.trim() };
+      const handle = await invoke<string>("library_connect", { config });
+      if (request !== pending.current) { release(handle); return; }
+      let savedId: string | undefined;
+      if (saveEnabled) {
+        try {
+          savedId = await invoke<string>("library_save", { session: handle, name, id: editing || null });
+          if (request !== pending.current) { release(handle); return; }
+          const record = { id: savedId, name, kind: draft.kind };
+          setSaved(prev => [record, ...prev.filter(entry => entry.id !== record.id)]);
+          setSavedError(false);
+        } catch {
+          release(handle);
+          if (request === pending.current) setSavedError(true);
+          return;
+        }
+      }
+      attach(handle, draft.kind, name, savedId);
+    } catch {
+      if (request === pending.current) setFormError(N_("library.connectFailed"));
+    } finally { if (request === pending.current) invalidate(); }
+  }
+
+  async function playFile(server: Server, item: LibraryItem) {
+    const session = sessions.current.get(server.id);
+    if (!session || pending.current) return;
+    const request = begin(server.id, true);
+    const info = await playbackInfo(item.id, session, !!server.savedId);
+    if (request !== pending.current) return;
+    invalidate();
+    tracePlayback("library.open", { sync: info.sync });
+    setPlaying({ ...item, info });
   }
 
   async function open(index: number) {
@@ -320,17 +446,12 @@ export function useLibrary(onClose: () => void) {
       return;
     }
     if (active) save({ ...active, path: [...active.path.slice(0, -1), { ...current, selected: index }] });
-    const request = begin(server.id, true);
-    const info = await playbackInfo(item.id, sessions.current.get(server.id)!).catch(() => ({ resume: 0, chapters: [], sync: false }));
-    if (request !== pending.current) return;
-    invalidate();
-    tracePlayback("library.open", { sync: info.sync });
-    setPlaying({ ...item, info });
+    await playFile(server, item);
   }
 
   function back() {
     if (playing) setPlaying(null);
-    else if (adding && servers.length) cancelAdd();
+    else if (adding) cancelAdd();
     else if (active && active.path.length > 1) {
       invalidate();
       const path = active.path.slice(0, -1);
@@ -344,6 +465,17 @@ export function useLibrary(onClose: () => void) {
   }
 
   return {
+    saved, savedBusy, savedError, editing, serverName, setServerName, saveEnabled, setSaveEnabled,
+    editSaved, removeSaved, connectSaved, adding, recent, historyFailed,
+    openRecent: (item: Recent) => active && recent.includes(item) && playFile(active, item),
+    removeRecent: async (item: Recent) => {
+      if (!active || !recent.includes(item)) return;
+      const session = sessions.current.get(active.id);
+      try {
+        await invoke("library_recent_remove", { session, id: item.id });
+        setHistoryVersion(v => v + 1);
+      } catch { setHistoryFailed(true); }
+    },
     canAdd: servers.length < MAX_SERVERS, opening,
     connections, activeId, addServer, cancelAdd, disconnect, switchServer,
     canSwitchAuth, tokenLogin, switchAuth: () => {
