@@ -292,3 +292,4 @@
 | 2026-12-28 | 服务器分类 | 分类显示为巨大胶囊，标题被截断 | 普通按钮裁切了自制海报，目录本身又缺封面 | 分类用公共快捷入口和影片片架，服务端仅提供内容及受控图片 | src/features/library/LibraryWall.tsx、src/shared/ui/cards.tsx |
 | 2026-12-28 | 服务器影片资料 | 目录缺简介时无法看详情，分集缺图时只剩占位 | 把目录摘要当完整资料，未区分剧集、季和分集图片 | 详情按已签发标识独立读取，图片在原服务器内按类型和父级回退 | src-tauri/src/library/details.rs、src-tauri/src/library/artwork.rs、src/features/library/LibraryDetail.tsx |
 | 2026-12-28 | 无海报条目详情 | WebDAV 视频点按和长按均进不了资料页，分集遮掉续播时间 | 把海报标识当作详情能力，并把两种状态挤在一个字段 | 按条目类型决定详情入口，图片只控制取图；分集与进度分别传给卡片 | `src/features/library/LibraryWall.tsx`、`src/shared/ui/cards.tsx` |
+| 2026-12-28 | 临时媒体库 | 已选服务器时添加临时连接，验证成功却仍显示管理列表 | 用全局选源代替当前连接判断页面 | 用活动连接区分临时浏览与管理，退出时恢复已选服务器 | `src/features/library/LibraryPage.tsx` |

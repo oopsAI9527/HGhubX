@@ -118,14 +118,20 @@ export default function LibraryPage({ active }: { active: boolean }) {
   const view = selected ? tab : "library";
   const previous = useRef(view);
   const inner = !!current?.parent || adding;
-  const managing = view === "library" && (selected || !current);
+  const temporary = browser.connections.find(server => server.id === activeId && !server.savedId);
+  const managing = view === "library" && (!current || (selected && !temporary));
   const form = managing && (adding || (!saved.length && !selected));
   useLayoutEffect(() => {
     if (previous.current === view) return;
     previous.current = view;
+    // 临时浏览不改全局选源。离开管理页时恢复原先的已保存服务器。
+    if (selected && temporary && view !== "library") {
+      browser.disconnect(activeId);
+      return;
+    }
     if (adding) browser.cancelAdd();
     browser.goRoot();
-  }, [view, browser, adding]);
+  }, [view, browser, adding, selected, temporary, activeId]);
   useLayoutEffect(() => {
     if (!active || playing || !inner) return;
     return registerOverlayBack(() => { back(); return true; });
@@ -142,7 +148,7 @@ export default function LibraryPage({ active }: { active: boolean }) {
     return () => window.removeEventListener(event, reset);
   }, [active, selected, playing, view, browser]);
   const search = view === "search" && !inner;
-  const overview = !inner && !!current && (view === "category" || view === "home" || (!selected && !managing));
+  const overview = !inner && !!current && (view === "category" || view === "home" || (view === "library" && !managing));
   const categories = overview && view !== "home";
   const count = current?.items.filter(item => item.folder).length ?? 0;
   const title = current?.title || (browser.editing ? tr("library.editServer") : form ? tr("library.addServer")
@@ -151,11 +157,11 @@ export default function LibraryPage({ active }: { active: boolean }) {
     {categories ? <div className="ios-page-heading ios-category-header shrink-0">
       <div className="ios-category-heading-row">
         <div className="ios-category-heading-title">
-          <h1 className="ios-page-title text-on shrink-0">{tr("nav.categories")}</h1>
+          <h1 className="ios-page-title min-w-0 truncate text-on">{temporary?.name || tr("nav.categories")}</h1>
           {count > 0 && <span className="text-[12.5px] font-medium text-mut whitespace-nowrap">{tr("category.channels", count)}</span>}
         </div>
-        {isMobile && <ActiveSourcePill className="ios-category-source-pill" />}
-        {!selected && <Button className="min-h-11 text-mut" onClick={() => browser.disconnect(activeId)}>{tr("library.disconnect")}</Button>}
+        {isMobile && !temporary && <ActiveSourcePill className="ios-category-source-pill" />}
+        {(!selected || temporary) && <Button className="min-h-11 shrink-0 text-mut" onClick={() => browser.disconnect(activeId)}>{tr("library.disconnect")}</Button>}
       </div>
     </div> : <header className="ios-page-heading flex shrink-0 items-center gap-2">
       {inner && <Button className="ios-icon-button" aria-label={tr("common.back")} onClick={back}><IBack size={20} /></Button>}

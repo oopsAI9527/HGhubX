@@ -110,7 +110,7 @@ struct Entry {
 
 struct Session {
     tmdb: Option<Arc<String>>,
-    tmdb_revision: u64,
+    tmdb_revision: watch::Sender<()>,
     saved_id: Option<String>,
     titles: HashMap<String, String>,
     posters: HashMap<String, String>,
@@ -225,7 +225,7 @@ async fn prepare(config: LibraryConfig, device: Option<String>) -> Result<Sessio
     let page = server.list(None, 0, None).await.map_err(|_| failed())?;
     let mut connection = Session {
         tmdb: None,
-        tmdb_revision: 0,
+        tmdb_revision: watch::channel(()).0,
         saved_id: None,
         titles: HashMap::new(),
         posters: HashMap::new(),

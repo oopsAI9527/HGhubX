@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { combine, useSources } from "./metadata";
+import { combine, useCatalogSources, useSources } from "./metadata";
 import { episode, LibraryDetail } from "./LibraryDetail";
 import { tr } from "../../shared/i18n";
 import { IFilm, ILayers, ISpark, IStar, IFlame } from "../../shared/ui/icons";
@@ -75,11 +75,15 @@ export function LibraryOverview({ browser: b, home, children }: {
   const folders = rows.filter(({ item }) => item.folder);
   const files = rows.filter(({ item }) => !item.folder);
   const links = expanded || folders.length <= 5 ? folders : folders.slice(0, 4);
-  const slides = b.latest.filter(item => item.poster).slice(0, MAX_HERO_SLIDES).map(item => ({
-    key: item.id, channelLabel: "", episode: episode(item), open: () => setHero(item),
-    video: { title: item.title, tags: item.genres?.length ? item.genres : item.year ? [String(item.year)] : [], score: item.score ?? 0 },
-    artwork: <LibraryPoster item={item} className="size-full" />,
-  }));
+  const display = useCatalogSources();
+  const slides = b.latest.filter(item => item.poster || display(item).fallback).slice(0, MAX_HERO_SLIDES).map(item => {
+    const info = display(item);
+    return {
+      key: item.id, channelLabel: "", episode: episode(info), open: () => setHero(item),
+      video: { title: info.title, tags: info.genres?.length ? info.genres : info.year ? [String(info.year)] : [], score: info.score ?? 0 },
+      artwork: <LibraryPoster item={item} fallback={info.fallback} className="size-full" />,
+    };
+  });
   const showLatest = home || !folders.length || slides.length < MIN_HERO_SLIDES;
   return <div className="min-w-0">
     {hero && <LibraryDetail key={hero.id} item={hero} busy={b.busy} close={() => setHero(undefined)} open={() => b.openLatest(hero)} />}
@@ -116,8 +120,11 @@ export function LibraryWall({ browser: b, search }: { browser: LibraryBrowser; s
   const hint = remote ? tr("common.search") : tr("library.searchLoaded");
 
   const items = remote ? b.results : b.current?.items ?? [];
-  const rows = items.map((item, index) => ({ item, index })).filter(({ item }) => remote || item.title.toLowerCase().includes(query.trim().toLowerCase()));
-  if (sort) rows.sort((a, z) => a.item.title.localeCompare(z.item.title));
+  const display = useCatalogSources();
+  const needle = query.trim().toLowerCase();
+  const rows = items.map((item, index) => ({ item, index, title: display(item).title }))
+    .filter(({ item, title }) => remote || title.toLowerCase().includes(needle) || item.title.toLowerCase().includes(needle));
+  if (sort) rows.sort((a, z) => a.title.localeCompare(z.title));
   const loading = remote ? b.searchStatus === "loading" : b.busy;
   const failed = remote ? b.searchStatus === "failed" : !!b.error;
   return <section className="grid min-w-0 grid-cols-1 gap-4">

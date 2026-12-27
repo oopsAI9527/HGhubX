@@ -7,7 +7,11 @@ export type Profile = Partial<LibraryItem> & { originalTitle?: string; rating?: 
 export type Sources = { nfo?: Supplement; tmdb?: Supplement; imported?: boolean };
 const entries = new Map<string, Sources>();
 const listeners = new Set<() => void>();
-const notify = () => listeners.forEach(fn => fn());
+let version = 0;
+function notify() {
+  version++;
+  listeners.forEach(fn => fn());
+}
 let size = 0;
 const weight = (entry: Sources) => (entry.tmdb?.poster?.length ?? 0) + 1;
 
@@ -17,6 +21,11 @@ function subscribe(fn: () => void) {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
 }
+export function useCatalogSources() {
+  useSyncExternalStore(subscribe, () => version);
+  return (item: LibraryItem) => combine(item, undefined, entries.get(item.id));
+}
+
 export function useSources(id: string) {
   return useSyncExternalStore(subscribe, () => entries.get(id));
 }
@@ -47,6 +56,7 @@ export function combine(item: LibraryItem, server?: Profile | null, sources?: So
   const { poster: fallback, ...extra } = { ...sources?.tmdb, ...sources?.nfo };
   // WebDAV 的文件名与推断年份只在缺资料时使用；其他服务器以目录与详情为准。
   const info = item.kind === "webdav" ? { ...item, ...extra } : { ...extra, ...item, ...server };
+  if (!info.kind || info.kind === "unknown") info.kind = item.kind ?? extra.kind;
   if (!info.people?.length) info.people = extra.people;
   if (!info.genres?.length) info.genres = extra.genres;
   return { ...info, fallback };

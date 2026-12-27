@@ -69,7 +69,7 @@ pub(crate) async fn library_metadata(id: String, request: Request) -> Result<Rep
     if id.len() != 32 {
         return Err(failed());
     }
-    let (server, target, mut cancel, saved, revision) = {
+    let (server, target, mut cancel, saved, mut revision) = {
         let mut all = sessions();
         let session = all
             .values_mut()
@@ -77,7 +77,7 @@ pub(crate) async fn library_metadata(id: String, request: Request) -> Result<Rep
             .ok_or_else(failed)?;
         if matches!(request, Request::Forget) {
             session.tmdb = None;
-            session.tmdb_revision = session.tmdb_revision.wrapping_add(1);
+            session.tmdb_revision.send_replace(());
             return Ok(Reply {
                 enabled: false,
                 data: None,
@@ -88,7 +88,7 @@ pub(crate) async fn library_metadata(id: String, request: Request) -> Result<Rep
             session.targets[&id].clone(),
             session.cancel.subscribe(),
             session.tmdb.clone(),
-            session.tmdb_revision,
+            session.tmdb_revision.subscribe(),
         )
     };
     let run = async {
@@ -128,6 +128,7 @@ pub(crate) async fn library_metadata(id: String, request: Request) -> Result<Rep
             } => {
                 if !matches!(language.as_str(), "zh-CN" | "zh-TW" | "en-US")
                     || !matches!(kind.as_str(), "movie" | "series" | "season" | "episode")
+                    || target.mime.is_none() != matches!(kind.as_str(), "series" | "season")
                     || year.as_ref().is_some_and(|v| !valid_year(v))
                     || tmdb_id == Some(0)
                     || season.is_some_and(|v| v > 999)
@@ -185,6 +186,7 @@ pub(crate) async fn library_metadata(id: String, request: Request) -> Result<Rep
     };
     let (data, save) = tokio::select! {
         biased;
+        _ = revision.changed() => return Err(failed()),
         _ = cancel.changed() => return Err(failed()),
         result = tokio::time::timeout(Duration::from_secs(24), run) =>
             result.map_err(|_| failed())?.map_err(|_| failed())?,
@@ -195,12 +197,12 @@ pub(crate) async fn library_metadata(id: String, request: Request) -> Result<Rep
         .find(|s| {
             Arc::ptr_eq(&server, &s.server)
                 && s.targets.get(&id).is_some_and(|t| Arc::ptr_eq(t, &target))
-                && s.tmdb_revision == revision
+                && !revision.has_changed().unwrap_or(true)
         })
         .ok_or_else(failed)?;
     if let Some(token) = save {
         session.tmdb = Some(token);
-        session.tmdb_revision = session.tmdb_revision.wrapping_add(1);
+        session.tmdb_revision.send_replace(());
     }
     Ok(Reply {
         enabled: session.tmdb.is_some(),
