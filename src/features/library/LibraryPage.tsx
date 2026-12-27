@@ -134,6 +134,17 @@ export default function LibraryPage({ active }: { active: boolean }) {
     if (!active || playing || !inner) return;
     return registerOverlayBack(() => { back(); return true; });
   }, [active, playing, inner, back]);
+  useLayoutEffect(() => {
+    if (!active || !selected || playing || (view !== "home" && view !== "search")) return;
+    const event = view === "home" ? "hg:home-refresh" : "hg:search-reset";
+    const reset = () => {
+      browser.goRoot();
+      if (view === "search") browser.setQuery("");
+      else browser.retryDiscovery();
+    };
+    window.addEventListener(event, reset);
+    return () => window.removeEventListener(event, reset);
+  }, [active, selected, playing, view, browser]);
   const search = view === "search" && !inner;
   const browse = () => setTab("category", "root");
   const title = current?.title || (browser.editing ? tr("library.editServer") : form ? tr("library.addServer")

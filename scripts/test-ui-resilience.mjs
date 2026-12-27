@@ -89,6 +89,7 @@ try {
           pagination: { page: 1, pages: 1, size: 20, total: 1 },
         };
       }
+      if (command === "library_saved_list") return [];
       if (command === "source_state") {
         if (state.sourceStateMode === "error") throw new Error("无法读取源配置");
         return {

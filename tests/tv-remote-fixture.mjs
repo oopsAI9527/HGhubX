@@ -188,6 +188,7 @@ export function installTvFixture({ accepted = false, legacy, contentPreferences,
       }
       if (command === "api_topics") return { items: [] };
       if (command === "api_tags") return { categories: [] };
+      if (command === "library_saved_list") return [];
       if (command === "source_state") return {
         activeSourceId: "tv-fixture",
         allowUntrusted: true,

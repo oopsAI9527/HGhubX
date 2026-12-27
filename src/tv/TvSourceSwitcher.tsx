@@ -31,6 +31,7 @@ export default function TvSourceSwitcher({ onClose, onManage, libraryActive, act
   useEffect(() => {
     let alive = true;
     void invoke<LibraryBrowser["saved"]>("library_saved_list").then(entries => {
+      if (!Array.isArray(entries)) throw new TypeError();
       if (alive) setSaved(entries);
     }).catch(() => { if (alive) setSavedError(true); });
     return () => { alive = false; };

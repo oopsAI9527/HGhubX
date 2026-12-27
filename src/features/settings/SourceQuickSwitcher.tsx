@@ -12,7 +12,7 @@ import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
 import { SourceIconBadge } from "../../shared/ui/SourceIconBadge";
 import { DialogHeader, Modal, Sheet } from "../../shared/ui/ui";
 import { primeCachedSourceIcons } from "../../shared/model/sourceIcons";
-import { ICheck, ILink, IPin } from "../../shared/ui/icons";
+import { ICheck, ILink, IPin, ILayers } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
 import { isDemoOfflineSource } from "../../shared/lib/demoSource";
 import { applySourceCatalogChange, extractSourceChangedSnapshot, mergeSourceCatalogSnapshot, notifySourceChanged, SOURCE_CATALOG_CHANGED_EVENT } from "../../shared/lib/sourceEvents";
@@ -52,6 +52,7 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
     setServers([]);
     setServerError(false);
     void invoke<LibraryBrowser["saved"]>("library_saved_list").then(entries => {
+      if (!Array.isArray(entries)) throw new TypeError();
       if (!closed) setServers(entries);
     }).catch(() => { if (!closed) setServerError(true); });
     return () => { closed = true; };
@@ -335,8 +336,9 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
         {serverError && <p role="alert" className="text-sm text-danger">{tr("library.saveFailed")}</p>}
         {servers.filter(s => (s.name + " " + s.kind).toLowerCase().includes(effectiveQuery.trim().toLowerCase())).map(server =>
           <Button key={server.id} disabled={!!busyId} aria-pressed={library.id === server.id}
-            className="flex min-h-11 w-full items-center gap-3 rounded-(--r-ctl) px-2 text-left text-on aria-pressed:bg-primary/10"
+            className="flex min-h-14 w-full items-center gap-3 rounded-(--r-ctl) px-2 text-left text-on aria-pressed:bg-primary/10"
             onClick={() => chooseLibrary(server)}>
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary"><ILayers size={20} /></span>
             <span className="min-w-0 flex-1 truncate font-medium">{server.name}</span>
             <span className="text-xs uppercase text-mut">{server.kind}</span>
             {library.id === server.id && <ICheck size={16} className="text-primary" />}

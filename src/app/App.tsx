@@ -206,7 +206,7 @@ function useAvailableTabs(): readonly Tab[] {
     || capabilities.posts
     || Boolean(activeSource?.catalog?.channels?.some((c) => (c.kind === "post" ? capabilities.posts : capabilities.catalog.categories)));
   return useMemo<readonly Tab[]>(() => {
-    if (library.id) return ["home", "search", "category", "library", "profile"];
+    if (library.id) return ["home", "category", "search", "profile", "library"];
     const tabs: Tab[] = [];
     if (canHome) tabs.push("home");
     if (canSearch) tabs.push("search");
@@ -279,7 +279,9 @@ const TabBar = memo(function TabBar({ swipe, homeIdle, duoEdge = "bottom", navRa
     { key: "profile", label: tr("nav.profile"), Icon: IUser, Active: IUserF },
   ] as const;
   const duoVertical = duoEdge === "right" || duoEdge === "left";
-  const allAvailable = allItems.filter(item => availableTabs.includes(item.key));
+  const serverSelected = !!useLibrarySource().id;
+  const allAvailable = allItems.filter(item => availableTabs.includes(item.key) && (!serverSelected || item.key !== "library" || tab === "library"))
+    .sort((a, b) => availableTabs.indexOf(a.key) - availableTabs.indexOf(b.key));
   const searchItem = duoVertical ? allAvailable.find(item => item.key === "search") : undefined;
   const items = searchItem ? allAvailable.filter(item => item.key !== "search") : allAvailable;
   const tabKeys = items.map(item => item.key);
@@ -376,7 +378,7 @@ const TabBar = memo(function TabBar({ swipe, homeIdle, duoEdge = "bottom", navRa
     if (settleRafRef.current) window.cancelAnimationFrame(settleRafRef.current);
   }, []);
 
-  const overVideo = tab === "home";
+  const overVideo = !serverSelected && tab === "home";
   const md3 = useAndroidMd3Enabled();
   const shrinkEligible = !md3 && !duoVertical && !navRail && !overVideo;
   const [shrunk, setShrunk] = useState(false);

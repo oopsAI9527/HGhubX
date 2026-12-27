@@ -474,7 +474,7 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
         onSelect(savedId, name);
         return;
       }
-      if (!onSelect && savedId) selectLibrary(savedId, name);
+      if (!onSelect) selectLibrary(savedId ?? "", name);
       attach(handle, draft.kind, name, savedId);
     } catch {
       if (request === pending.current) setFormError(N_("library.connectFailed"));
