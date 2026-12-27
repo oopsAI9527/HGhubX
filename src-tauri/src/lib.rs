@@ -1018,6 +1018,7 @@ pub fn run() {
             library::saved::library_recent,
             library::saved::library_recent_remove,
             library::artwork::library_latest,
+            library::artwork::library_favorites,
             library::artwork::library_search,
             library::artwork::library_poster,
             library::library_connect,

@@ -202,7 +202,8 @@ export const DesktopRail = memo(function DesktopRail({ collapsed, onOpenSourceSw
   const onOriginTab = (key: Tab | "search") => railBucket === null && stack.length > 0 && tab === key;
   const onRailRoot = (key: "ranks" | "settings") => railBucket === key && stack.length <= 1;
   const onRailAncestor = (key: "ranks" | "settings") => railBucket === key && stack.length > 1;
-  const libraryMode = !!useLibrarySource().id;
+  const library = useLibrarySource();
+  const libraryMode = !!library.id;
   const libraryEntry = libraryMode || tab === "library";
   const canCategory = libraryMode || capabilities.catalog.categories || capabilities.catalog.tags || capabilities.catalog.rankings || capabilities.catalog.authors || capabilities.posts || Boolean(activeSource?.catalog?.channels?.some((c) => (c.kind === "post" ? capabilities.posts : capabilities.catalog.categories)));
   const items: { key: Tab; label: string; Icon: typeof IHome; Filled: typeof IHomeF }[] = [
@@ -294,7 +295,7 @@ export const DesktopRail = memo(function DesktopRail({ collapsed, onOpenSourceSw
               ring={profileSelected}
             />
             <span className="win-account-copy">
-              <strong>{showAccount ? (user?.nickname || tr("nav.profile")) : tr("account.localLibrary")}</strong>
+              <strong>{libraryMode ? library.name || tr("nav.profile") : showAccount ? (user?.nickname || tr("nav.profile")) : tr("account.localLibrary")}</strong>
               <small>{showAccount ? (user ? tr("nav.profile") : tr("account.signInToHghubx")) : tr("nav.profile")}</small>
             </span>
           </Button>

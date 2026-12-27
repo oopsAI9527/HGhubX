@@ -112,7 +112,7 @@ function release(session: string) {
   void drainProgress(session).then(() => invoke("library_disconnect", { session })).catch(() => {});
 }
 
-export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: string, name: string) => void) {
+export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: string, name: string) => void, profile = false) {
   const [saved, setSaved] = useState<Saved[]>([]);
   const [editing, setEditing] = useState("");
   const [serverName, setServerName] = useState("");
@@ -408,6 +408,18 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
     return () => { live = false; window.clearTimeout(timer); };
   }, [activeId, session, remote, query, refresh]);
 
+  const [favorites, setFavorites] = useState<Page | null>();
+  const [favoritesVersion, setFavoritesVersion] = useState(0);
+  useEffect(() => {
+    setFavorites(undefined);
+    if (!session || !remote || !profile || !enabled) return;
+    let live = true;
+    void invoke<Page>("library_favorites", { session }).then(page => {
+      if (live && sessions.current.get(activeId) === session) setFavorites({ ...page, items: page.items.map(listItem) });
+    }).catch(() => { if (live) setFavorites(null); });
+    return () => { live = false; };
+  }, [session, activeId, remote, profile, enabled, favoritesVersion]);
+
   function goRoot() {
     if (!active) return;
     if (opening || active.path.length > 1) invalidate();
@@ -440,7 +452,7 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
   }
 
   function openLatest(item: LibraryItem) {
-    if (!active || pending.current || (!latest.includes(item) && !results.includes(item))) return;
+    if (!active || pending.current || (!latest.includes(item) && !results.includes(item) && !favorites?.items.includes(item))) return;
     openPublished(active, item);
   }
 
@@ -561,6 +573,7 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
   }
 
   return {
+    favorites, retryFavorites: () => setFavoritesVersion(v => v + 1),
     preview, openPreview, latest, latestStatus, openLatest, goRoot, query, setQuery, remote, results, searchStatus,
     retryDiscovery: () => setRefresh(v => v + 1),
     choose: onSelect ?? ((id: string) => void connectSaved(id)),

@@ -314,10 +314,14 @@ impl Server {
         Ok(url)
     }
 
-    pub(super) async fn search(&self, query: &str) -> Checked<(Vec<Entry>, bool)> {
+    pub(super) async fn search(&self, query: Option<&str>) -> Checked<(Vec<Entry>, bool)> {
         let mut url = self.user_endpoint(false)?;
+        if let Some(term) = query {
+            url.query_pairs_mut().append_pair("SearchTerm", term);
+        } else {
+            url.query_pairs_mut().append_pair("Filters", "IsFavorite");
+        }
         url.query_pairs_mut()
-            .append_pair("SearchTerm", query)
             .append_pair("Recursive", "true")
             .append_pair("IncludeItemTypes", "Movie,Series,Episode,Video,MusicVideo")
             .append_pair("Fields", "MediaSources,Overview,Genres")

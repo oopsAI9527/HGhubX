@@ -5,7 +5,7 @@ import { useNavigation } from "../../shared/model/store";
 import { selectLibrary, useLibrarySource } from "../../shared/model/librarySource";
 import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
 import { LibraryWall, LibraryOverview, LibraryCard } from "./LibraryWall";
-import { IBack, IPlus, ITrash, IChevR, ILayers } from "../../shared/ui/icons";
+import { IBack, ISettingsF, IPlus, ITrash, IChevR, ILayers } from "../../shared/ui/icons";
 import { Button, Form, Input, Surface } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import { registerOverlayBack } from "../../shared/lib/back";
@@ -108,11 +108,11 @@ function RecentShelf({ browser }: { browser: LibraryBrowser }) {
 export default function LibraryPage({ active }: { active: boolean }) {
   useLocale();
   const source = useLibrarySource();
-  const { tab, setTab } = useNavigation();
+  const { tab, setTab, push } = useNavigation();
   const browser = useLibrary(() => {}, active, (id, name) => {
     setTab("home", "root");
     selectLibrary(id, name);
-  });
+  }, !!source.id && tab === "profile");
   const { current, playing, activeId, back, saved, savedBusy, busy, adding } = browser;
   const selected = !!source.id;
   const view = selected ? tab : "library";
@@ -146,7 +146,7 @@ export default function LibraryPage({ active }: { active: boolean }) {
   const categories = overview && view !== "home";
   const count = current?.items.filter(item => item.folder).length ?? 0;
   const title = current?.title || (browser.editing ? tr("library.editServer") : form ? tr("library.addServer")
-    : search ? tr("common.search") : view === "category" ? tr("nav.categories") : tr("library.title"));
+    : view === "profile" ? tr("nav.profile") : search ? tr("common.search") : view === "category" ? tr("nav.categories") : tr("library.title"));
   return <div className="ios-page absolute inset-0 flex flex-col bg-bg text-on">
     {categories ? <div className="ios-page-heading ios-category-header shrink-0">
       <div className="ios-category-heading-row">
@@ -161,6 +161,7 @@ export default function LibraryPage({ active }: { active: boolean }) {
       {inner && <Button className="ios-icon-button" aria-label={tr("common.back")} onClick={back}><IBack size={20} /></Button>}
       {view !== "home" || inner ? <h1 className="ios-page-title min-w-0 flex-1 truncate">{title}</h1> : null}
       {isMobile && !inner && <ActiveSourcePill />}
+      {view === "profile" && !inner && <Button className="ios-icon-button" aria-label={tr("nav.settings")} onClick={() => push({ kind: "settings" })}><ISettingsF size={19} /></Button>}
       {view === "home" && !inner && <Button className="ml-auto min-h-11 text-primary" onClick={() => setTab("search", "root")}>{tr("common.search")}</Button>}
       {managing && !form && <Button className="ios-filter-pill flex min-h-11 shrink-0 items-center gap-1 text-primary" disabled={busy || savedBusy} onClick={browser.addServer}>
         <IPlus size={17} />{tr("library.addServer")}
@@ -178,7 +179,19 @@ export default function LibraryPage({ active }: { active: boolean }) {
             <p role="alert">{tr("library.connectFailed")}</p>
             <Button variant="primary" className="min-h-11" onClick={() => selectLibrary(source.id, source.name)}>{tr("common.retry")}</Button>
             <Button className="min-h-11 text-primary" onClick={() => setTab("library", "root")}>{tr("library.saved")}</Button>
-          </div> : overview ? <LibraryOverview browser={browser} home={view === "home"}>{view === "home" && <RecentShelf browser={browser} />}</LibraryOverview>
+          </div> : view === "profile" && !inner ? <>
+            <RecentShelf browser={browser} />
+            {browser.remote && <section>
+              <h2 className="ios-channel-heading-title mb-3">{tr("account.favorites")}</h2>
+              {browser.favorites === undefined ? <Loader label={tr("common.loading")} /> : browser.favorites === null ?
+                <Button className="min-h-11 text-primary" onClick={browser.retryFavorites}>{tr("library.listFailed")} {tr("common.retry")}</Button>
+                : !browser.favorites.items.length ? <p className="text-mut">{tr("account.noFavoritesYet")}</p> :
+                <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">{browser.favorites.items.map(item =>
+                  <LibraryCard key={item.id} item={item} onClick={() => browser.openLatest(item)} />)}</div>}
+              {browser.favorites?.more && <p className="text-sm text-mut">{tr("library.firstFavorites")}</p>}
+            </section>}
+            <Button className="min-h-11 text-primary" onClick={() => setTab("library", "root")}>{tr("library.saved")}</Button>
+          </> : overview ? <LibraryOverview browser={browser} home={view === "home"}>{view === "home" && <RecentShelf browser={browser} />}</LibraryOverview>
           : <LibraryWall browser={browser} search={search} />}
       </div>
     </div>

@@ -250,7 +250,7 @@ export const PosterCarousel = memo(function PosterCarousel({ slides, showChannel
           const hasScore = typeof item.score === "number" && Number.isFinite(item.score) && item.score > 0;
           return (
             <Button
-              key={cardIdentityKey(item)}
+              key={slide.key}
               type="button"
               data-card=""
               data-hero-pos={pos}

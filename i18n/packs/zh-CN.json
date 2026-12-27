@@ -1458,6 +1458,7 @@
     "lan.verifyCode": "核对码",
     "lan.verifyCodeHint": "请确认对方屏幕显示相同数字",
     "lan.waitingConfirmation": "等待对方确认",
+    "library.firstFavorites": "仅显示首批收藏。",
     "library.latest": "最新添加",
     "library.sortTitle": "按片名排序",
     "library.narrowSearch": "仅显示首批结果，请细化关键词。",

@@ -1458,6 +1458,7 @@
     "lan.verifyCode": "核對碼",
     "lan.verifyCodeHint": "請確認對方螢幕顯示相同數字",
     "lan.waitingConfirmation": "等待對方確認",
+    "library.firstFavorites": "僅顯示首批收藏。",
     "library.latest": "最新加入",
     "library.sortTitle": "依片名排序",
     "library.narrowSearch": "僅顯示首批結果，請縮小搜尋範圍。",

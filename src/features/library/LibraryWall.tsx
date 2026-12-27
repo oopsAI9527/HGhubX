@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { tr } from "../../shared/i18n";
+import { isMobile } from "../../shared/api/api";
+import { tr, formatI18nList } from "../../shared/i18n";
 import { IFilm, ILayers, ISpark, IStar, IFlame } from "../../shared/ui/icons";
 import { Button } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
-import { Empty, ShelfSkeleton } from "../../shared/ui/ui";
+import { DialogHeader, Empty, Modal, Sheet, ShelfSkeleton } from "../../shared/ui/ui";
 import { CollectionLink, CollectionLinks } from "../../shared/ui/CollectionLink";
 import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
 import { ChannelHeading } from "../../shared/ui/ChannelHeading";
@@ -22,8 +23,33 @@ function episode(item: LibraryItem) {
 export function LibraryCard({ item, onClick, progress, ratio }: {
   item: LibraryItem; onClick: () => void; progress?: string; ratio?: number;
 }) {
-  return <MediaCard title={item.title || tr("library.untitled")} cover="" artwork={<LibraryPoster item={item} className="size-full" />}
-    score={item.score} episode={episode(item) || progress} watchRatio={ratio} subtitle={item.year?.toString()} onOpen={onClick} />;
+  const [details, setDetails] = useState(false);
+  const title = item.title || tr("library.untitled");
+  const close = () => setDetails(false);
+  const Frame = isMobile ? Sheet : Modal;
+  const facts = [item.year?.toString(), episode(item), ...(item.genres ?? [])].filter((v): v is string => !!v);
+  const inspect = !!item.overview && !progress;
+  return <>
+    <MediaCard title={title} cover="" artwork={<LibraryPoster item={item} className="size-full" />}
+      score={item.score} episode={episode(item) || progress} watchRatio={ratio} subtitle={item.year?.toString()}
+      onOpen={inspect && !item.folder && item.episode == null ? () => setDetails(true) : onClick}
+      onLongPress={inspect ? () => setDetails(true) : undefined} />
+    {details && <Frame open onClose={close} label={title}>
+      <DialogHeader title={title} onClose={close} />
+      <div className="scroll-y min-h-0 px-4 pb-5">
+        <div className="flex gap-4">
+          <LibraryPoster item={item} className="aspect-[3/4] w-1/3 shrink-0 self-start rounded-xl" />
+          <div className="min-w-0">
+            {facts.length > 0 && <p className="mb-2 text-sm text-mut">{formatI18nList(facts)}</p>}
+            <p className="text-sm leading-relaxed text-on">{item.overview}</p>
+          </div>
+        </div>
+        <Button variant="primary" className="mt-4 min-h-11 w-full" onClick={() => { close(); onClick(); }}>
+          {item.folder ? tr("library.browse") : tr("common.play")}
+        </Button>
+      </div>
+    </Frame>}
+  </>;
 }
 
 function FolderShelf({ browser, folder, index }: { browser: LibraryBrowser; folder: LibraryItem; index: number }) {

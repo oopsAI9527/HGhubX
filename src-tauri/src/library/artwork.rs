@@ -89,7 +89,12 @@ pub(crate) async fn library_poster(id: String, backdrop: Option<bool>) -> Result
 
 #[tauri::command]
 pub(crate) async fn library_latest(session: String) -> Result<LibraryPage, String> {
-    discover(session, None).await
+    discover(session, None, false).await
+}
+
+#[tauri::command]
+pub(crate) async fn library_favorites(session: String) -> Result<LibraryPage, String> {
+    discover(session, None, true).await
 }
 
 #[tauri::command]
@@ -98,10 +103,14 @@ pub(crate) async fn library_search(session: String, query: String) -> Result<Lib
     if query.is_empty() || query.len() > 512 || query.chars().any(char::is_control) {
         return Err(failed());
     }
-    discover(session, Some(query)).await
+    discover(session, Some(query), false).await
 }
 
-async fn discover(session: String, query: Option<&str>) -> Result<LibraryPage, String> {
+async fn discover(
+    session: String,
+    query: Option<&str>,
+    favorites: bool,
+) -> Result<LibraryPage, String> {
     if session.len() != 32 {
         return Err(failed());
     }
@@ -109,7 +118,7 @@ async fn discover(session: String, query: Option<&str>) -> Result<LibraryPage, S
         let all = sessions();
         let conn = all.get(&session).ok_or_else(failed)?;
         if !matches!(conn.server.kind, Kind::Emby | Kind::Jellyfin) {
-            if query.is_some() {
+            if query.is_some() || favorites {
                 return Err(failed());
             }
             return Ok(LibraryPage {
@@ -125,7 +134,8 @@ async fn discover(session: String, query: Option<&str>) -> Result<LibraryPage, S
         result = async {
             let _slot = DISCOVERY_SLOTS.acquire().await.map_err(|_| ())?;
             match query {
-                Some(term) => server.search(term).await,
+                Some(term) => server.search(Some(term)).await,
+                None if favorites => server.search(None).await,
                 None => server.latest().await.map(|rows| (rows, false)),
             }
         } => result.map_err(|_| failed())?,
