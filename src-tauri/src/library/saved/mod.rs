@@ -243,7 +243,19 @@ impl Watch {
         .filter_map(video_type)
         .find(|m| *m == self.mime.as_str())
         .ok_or(())?;
+        // 老记录只从已保存的固定直放路径恢复条目标识，不保存海报地址。
+        let poster_id = match server.kind {
+            Kind::Emby | Kind::Jellyfin => self
+                .relative
+                .split_once('?')
+                .and_then(|(path, _)| path.strip_prefix("Videos/"))
+                .and_then(|path| path.strip_suffix("/stream"))
+                .and_then(|id| super::transport::identifier(id).ok())
+                .map(str::to_owned),
+            _ => None,
+        };
         Ok(Entry {
+            poster_id,
             title: server.title(&self.title)?,
             target: Target {
                 url,

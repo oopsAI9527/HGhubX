@@ -10,6 +10,7 @@ import { TvModal } from "../../tv/ui";
 import "../../tv/player/player.css";
 import { createPlaybackClock, type PlaybackClock } from "../playback/playbackClock";
 import { nextQuickRate } from "../playback/playbackRates";
+import { useLibraryRetry } from "../playback/useLibraryRetry";
 import VideoSurface, { type VideoHandle } from "../playback/VideoSurface";
 import { librarySrc, type LibraryItem } from "./useLibrary";
 
@@ -49,6 +50,7 @@ function PlaybackSession({ item, onBack }: Props) {
   const video = useRef<VideoHandle>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const [clock] = useState(createPlaybackClock);
+  const attempt = useLibraryRetry(clock, item.info.resume);
   const prefs = usePlaybackPreferences();
   const [rate, setRate] = useState(prefs.rate);
   const [duration, setDuration] = useState(0);
@@ -111,25 +113,26 @@ function PlaybackSession({ item, onBack }: Props) {
   return (
     <TvModal id={ID} title={title} hideClose onClose={onBack}>
       <div className="tv-player" onPointerMove={wake}>
-        <VideoSurface ref={video} src={librarySrc(item)} preferDirect autoPlay active rate={rate}
+        <VideoSurface key={attempt.key} ref={video} src={librarySrc(item)} preferDirect autoPlay active rate={rate}
           className="tv-player-surface" pictureEnhancement={{ enabled: prefs.pictureEnhancement }}
-          diagnosticContext={{ view: "library" }} initialStartTime={item.info.resume}
+          diagnosticContext={{ view: "library" }} initialStartTime={attempt.start}
           onTime={time => { clock.publish(time); report.time(time); }}
           onDuration={value => { setDuration(value); report.duration(value); }}
           onPlaying={() => { report.play(); setPlaying(true); setWaiting(false); setFailed(false); }}
           onPause={() => { report.pause(); setPlaying(false); setWaiting(false); }}
           onEnded={() => { report.finish(true); setPlaying(false); setWaiting(false); }}
           onWaiting={() => setWaiting(true)} onSeekWaitResolved={() => setWaiting(false)}
-          onClick={toggle} onError={() => { setFailed(true); setWaiting(false); setPlaying(false); }} />
+          onClick={failed ? undefined : toggle} onError={() => { setTracks(false); setFailed(true); setWaiting(false); setPlaying(false); }} />
         {waiting && !failed && <div className="tv-player-loading" role="status">{tr("common.loadingPending")}</div>}
         {failed ? (
           <div className="tv-player-message" role="alert">
             <p>{tr("library.playFailed")}</p>
             <div className="tv-player-error-actions" data-tv-region="library-error">
               <button ref={primary} data-tv-focus="library-retry-play" data-tv-initial onClick={() => {
+                if (!video.current?.isActive()) return;
+                attempt.retry(video.current);
                 setFailed(false);
                 setWaiting(true);
-                video.current?.retry();
               }}>{tr("common.retry")}</button>
               <button data-tv-focus="library-return" onClick={onBack}>{tr("common.back")}</button>
             </div>

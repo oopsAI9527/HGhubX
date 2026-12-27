@@ -1,3 +1,4 @@
+import { useLibraryRetry } from "./useLibraryRetry";
 import { TrackMenu } from "./TrackMenu";
 import { Button, Input } from "../../shared/ui/ios/controls";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -29,6 +30,7 @@ type Props = {
   poster?: string;          // 已处理好的封面地址（本地协议）
   autoPlay?: boolean;
   chapters?: import("./native/tracks").Chapter[];
+  onBackToLibrary?: () => void;
   onMediaDuration?: (time: number) => void;
   initialStartTime?: number;
   onProgress?: (time: number) => void;
@@ -112,7 +114,7 @@ function InlineSeekRow({
 
 export default function Player({
   src, preferDirect = false, preferFlv = false, scopeKey, poster, autoPlay, active = true, backgroundPlay = false, autoPip = false, muted = false, volume = 1, rate: rateProp, onRateChange, loop = false,
-  chapters, onMediaDuration, initialStartTime, onProgress, ambientGlow = false, pictureEnhancement, mediaMeta, balanceVolume = false, onEnded, onPlaying,
+  chapters, onBackToLibrary, onMediaDuration, initialStartTime, onProgress, ambientGlow = false, pictureEnhancement, mediaMeta, balanceVolume = false, onEnded, onPlaying,
   onTogglePlay, onToggleMute, controls = true, className = "", diagnosticContext = {},
 }: Props) {
   const surfaceRef = useRef<VideoHandle>(null);
@@ -156,6 +158,7 @@ export default function Player({
   const leaveWaiting = useCallback(() => { clearWaitingTimer(); setShowWaiting(false); setWaiting(false); }, []);
   useEffect(() => clearWaitingTimer, []);
   const playbackClock = useMemo(() => createPlaybackClock(), []);
+  const libraryAttempt = useLibraryRetry(playbackClock, initialStartTime);
   const [duration, setDuration] = useState(0);
   const [scrubbing, setScrubbing] = useState(false);
   const [controlsHidden, setControlsHidden] = useState(false);
@@ -170,6 +173,7 @@ export default function Player({
     else setLocalRate(next);
   }, [onRateChange]);
   const [errMsg, setErrMsg] = useState<string>("");
+  const libraryFailed = !!onBackToLibrary && !!errMsg;
   const [controlsLocked, setControlsLocked] = useState(false);
   useEffect(() => {
     if (!playing || waiting || errMsg || !active || controlsLocked) setControlsHidden(false);
@@ -222,7 +226,8 @@ export default function Player({
     setErrMsg("");
     enterWaiting(false);
     setPlaying(false);
-    surfaceRef.current.retry();
+    if (onBackToLibrary) libraryAttempt.retry(surfaceRef.current);
+    else surfaceRef.current.retry();
   };
 
   const cycleRate = () => {
@@ -244,7 +249,7 @@ export default function Player({
   const shortcutState = useRef({ rate, applyRate, duration, onToggleMute, toggleFull: handleToggleFull, togglePip: handleTogglePip, pipSupported });
   shortcutState.current = { rate, applyRate, duration, onToggleMute, toggleFull: handleToggleFull, togglePip: handleTogglePip, pipSupported };
   useEffect(() => {
-    if (!active || controlsLocked) return undefined;
+    if (!active || controlsLocked || libraryFailed) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.isComposing) return;
       const root = wrapRef.current;
@@ -312,7 +317,7 @@ export default function Player({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, controlsLocked, wrapRef, playbackClock]);
+  }, [active, controlsLocked, libraryFailed, wrapRef, playbackClock]);
 
   const hideInlineControls = isMobile && controls && controlsHidden && playing && !waiting && !errMsg && !scrubbing && !controlsLocked;
   const fineHover = !isMobile && typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -342,6 +347,7 @@ export default function Player({
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false); }}>
         <div className="absolute inset-0" inert={controlsLocked}>
           <VideoSurface
+            key={onBackToLibrary ? libraryAttempt.key : undefined}
             ref={surfaceRef}
             videoElementRef={videoRef}
             src={src}
@@ -350,7 +356,7 @@ export default function Player({
             preferFlv={preferFlv}
             poster={poster}
             autoPlay={!!autoPlay}
-            initialStartTime={initialStartTime}
+            initialStartTime={onBackToLibrary ? libraryAttempt.start : initialStartTime}
             active={active}
             backgroundPlay={backgroundPlay}
             fadeIn={false}
@@ -362,7 +368,7 @@ export default function Player({
             pictureEnhancement={pictureEnhancement}
             balanceVolume={balanceVolume}
             diagnosticContext={surfaceDiagnosticContext}
-            onClick={onSurfaceClick}
+            onClick={libraryFailed ? undefined : onSurfaceClick}
             onTime={time => { playbackClock.publish(time); onProgress?.(time); }}
             onDuration={value => { setDuration(value); onMediaDuration?.(value); }}
             onPlay={() => { setPlaying(true); onTogglePlay?.(true); }}
@@ -372,16 +378,24 @@ export default function Player({
             onSeeked={() => leaveWaiting()}
             onEnded={onEnded}
             onClearError={() => { setErrMsg(""); leaveWaiting(); }}
-            onError={(m) => { setErrMsg(m); leaveWaiting(); setPlaying(false); }}
+            onError={(m) => {
+              if (onBackToLibrary) setControlsLocked(false);
+              setErrMsg(m);
+              leaveWaiting();
+              setPlaying(false);
+            }}
           />
 
           {errMsg && (
             <div role="alert" className="absolute left-2 top-2 right-2 z-30 max-w-[min(360px,calc(100%-16px))] rounded-xl bg-black/88 px-3 py-2 text-[12px] leading-snug text-red-300 border border-white/15">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="break-all flex-1 min-w-0">{errMsg}</span>
+                <span className="break-all flex-1 min-w-0">{onBackToLibrary ? tr("library.playFailed") : errMsg}</span>
                 <Button onClick={retry} disabled={!active} className="shrink-0 min-h-8 px-3 rounded-full bg-white text-[#191919] text-[12px] font-semibold pressable">{tr("common.retry")}</Button>
+                {onBackToLibrary && (
+                  <Button onClick={onBackToLibrary} disabled={!active} className="shrink-0 min-h-8 px-3 rounded-full bg-white/15 text-white font-semibold pressable">{tr("common.back")}</Button>
+                )}
               </div>
-              <ErrorRecoveryActions variant="overlay" compact disabled={!active} error={errMsg} onRetry={retry} className="mt-2 justify-start" />
+              {!onBackToLibrary && <ErrorRecoveryActions variant="overlay" compact disabled={!active} error={errMsg} onRetry={retry} className="mt-2 justify-start" />}
             </div>
           )}
 
@@ -400,7 +414,7 @@ export default function Player({
             </Button>
           )}
 
-          {controls && !controlsLocked && (
+          {controls && !controlsLocked && !libraryFailed && (
             <div className="player-inline-controls" role="group" aria-label={tr("feed.playbackControls")}
               inert={hideInlineControls || undefined} aria-hidden={hideInlineControls || undefined}>
               <InlineSeekRow

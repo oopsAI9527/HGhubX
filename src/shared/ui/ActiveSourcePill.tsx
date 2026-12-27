@@ -1,9 +1,10 @@
+import { useLibrarySource } from "../model/librarySource";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { api } from "../api/api";
 import { triggerHaptic } from "../lib/haptics";
 import { notifySourceChanged } from "../lib/sourceEvents";
 import { Button } from "./ios/controls";
-import { useSourceState, useToast } from "../model/store";
+import { useNavigation, useSourceState, useToast } from "../model/store";
 import { openSourceSwitcher } from "../model/quickOverlays";
 import { organizationEntry, quickSwitchCandidates, sourceDisplayName } from "../model/sourceOrganization";
 import { useSourceOrganization } from "../model/useSourceOrganization";
@@ -23,6 +24,8 @@ export function ActiveSourcePill({
   onClick?: () => void;
   className?: string;
 }) {
+  const library = useLibrarySource();
+  const tab = useNavigation()?.tab;
   const source = useSourceState() as ReturnType<typeof useSourceState> | null;
   const toast = useToast() as ReturnType<typeof useToast> | null;
   const organization = useSourceOrganization();
@@ -57,6 +60,18 @@ export function ActiveSourcePill({
       .slice(0, 8);
   }, [variant, installed, organization, recentIds]);
 
+  if (library.id || tab === "library" || (source?.sourceStateStatus === "ready" && !source.activeSource)) {
+    const name = library.name || tr("library.title");
+    const rail = variant === "sidebar";
+    return <Button type="button" data-active-source-pill={rail ? "sidebar" : "header"}
+      className={[(rail ? "win-source-pill" : "ios-source-pill"), "pressable", collapsed ? "is-compact" : "", className].join(" ")}
+      aria-keyshortcuts={rail ? "Control+Shift+S Meta+Shift+S" : undefined}
+      onClick={onClick ?? openSourceSwitcher} aria-label={tr("source.switchSourceCurrent", name)} title={name}>
+      <span className={rail ? "win-nav-symbol" : "shrink-0"}><ILayers size={16} /></span>
+      <span className={rail ? "win-nav-copy" : "truncate"}>{name}</span>
+      <IChevronDown size={14} className={rail ? "win-source-chevron" : "shrink-0"} />
+    </Button>;
+  }
   if (!source || source.sourceStateStatus !== "ready" || !source.activeSource) return null;
 
   const activeSource = source.activeSource;

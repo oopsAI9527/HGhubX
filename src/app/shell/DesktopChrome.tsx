@@ -1,3 +1,4 @@
+import { useLibrarySource } from "../../shared/model/librarySource";
 import { Button } from "../../shared/ui/ios/controls";
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAccount, useNavigation, useNavigationActions, usePlaybackChrome, usePreferences, useSourceState, useToast, type Tab } from "../../shared/model/store";
@@ -201,23 +202,26 @@ export const DesktopRail = memo(function DesktopRail({ collapsed, onOpenSourceSw
   const onOriginTab = (key: Tab | "search") => railBucket === null && stack.length > 0 && tab === key;
   const onRailRoot = (key: "ranks" | "settings") => railBucket === key && stack.length <= 1;
   const onRailAncestor = (key: "ranks" | "settings") => railBucket === key && stack.length > 1;
-  const canCategory = capabilities.catalog.categories || capabilities.catalog.tags || capabilities.catalog.rankings || capabilities.catalog.authors || capabilities.posts || Boolean(activeSource?.catalog?.channels?.some((c) => (c.kind === "post" ? capabilities.posts : capabilities.catalog.categories)));
+  const libraryMode = !!useLibrarySource().id;
+  const libraryEntry = libraryMode || tab === "library";
+  const canCategory = libraryMode || capabilities.catalog.categories || capabilities.catalog.tags || capabilities.catalog.rankings || capabilities.catalog.authors || capabilities.posts || Boolean(activeSource?.catalog?.channels?.some((c) => (c.kind === "post" ? capabilities.posts : capabilities.catalog.categories)));
   const items: { key: Tab; label: string; Icon: typeof IHome; Filled: typeof IHomeF }[] = [
-    ...(capabilities.home ? [{ key: "home" as const, label: tr("nav.home"), Icon: IHome, Filled: IHomeF }] : []),
+    ...(libraryMode || capabilities.home ? [{ key: "home" as const, label: tr("nav.home"), Icon: IHome, Filled: IHomeF }] : []),
     ...(canCategory ? [{ key: "category" as const, label: tr("nav.categories"), Icon: IGrid, Filled: IGridF }] : []),
     { key: "library", label: tr("library.title"), Icon: IFilm, Filled: IFilm },
   ];
   const profileSelected = onTab("profile");
   const profileAncestor = onOriginTab("profile");
-  const accountTitle = capabilities.account
+  const showAccount = !libraryEntry && capabilities.account;
+  const accountTitle = showAccount
     ? (user?.nickname ? `${tr("nav.profile")} · ${user.nickname}` : tr("app.accountAndProfile"))
     : tr("account.localLibrary");
   return (
     <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label={tr("app.mainNavigation")}>
       <div className="win-sidebar-inner">
         <ActiveSourcePill variant="sidebar" collapsed={collapsed} onClick={onOpenSourceSwitcher} />
-        {!collapsed && <DesktopPinnedSources />}
-        {capabilities.search && (
+        {!libraryEntry && !collapsed && <DesktopPinnedSources />}
+        {(libraryMode || capabilities.search) && (
           <Button
             data-tab="search"
             className={`win-search-launch ${onTab("search") ? "is-selected" : onOriginTab("search") ? "is-ancestor" : ""}`}
@@ -253,7 +257,7 @@ export const DesktopRail = memo(function DesktopRail({ collapsed, onOpenSourceSw
               </Button>
             );
           })}
-          {capabilities.catalog.rankings && (
+          {!libraryEntry && capabilities.catalog.rankings && (
             <Button aria-label={tr("app.rankings")} title={tr("app.rankings")} className={`win-nav-item ${onRailRoot("ranks") ? "is-selected" : onRailAncestor("ranks") ? "is-ancestor" : ""}`}
               aria-current={onRailRoot("ranks") ? "page" : undefined}
               onClick={() => { if (railBucket !== "ranks" || stack.length > 1) openRootPage({ kind: "ranks" }); }}>
@@ -286,13 +290,13 @@ export const DesktopRail = memo(function DesktopRail({ collapsed, onOpenSourceSw
             <Avatar
               size={34}
               hue={220}
-              name={user?.nickname}
-              icon={user ? undefined : (profileSelected ? <IUserF size={17} /> : <IUser size={17} />)}
+              name={showAccount ? user?.nickname : undefined}
+              icon={showAccount && user ? undefined : (profileSelected ? <IUserF size={17} /> : <IUser size={17} />)}
               ring={profileSelected}
             />
             <span className="win-account-copy">
-              <strong>{capabilities.account ? (user?.nickname || tr("nav.profile")) : tr("account.localLibrary")}</strong>
-              <small>{capabilities.account ? (user ? tr("nav.profile") : tr("account.signInToHghubx")) : tr("nav.profile")}</small>
+              <strong>{showAccount ? (user?.nickname || tr("nav.profile")) : tr("account.localLibrary")}</strong>
+              <small>{showAccount ? (user ? tr("nav.profile") : tr("account.signInToHghubx")) : tr("nav.profile")}</small>
             </span>
           </Button>
           <span className="win-sidebar-version">HGhubX for {platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows"} {APP_VERSION}</span>

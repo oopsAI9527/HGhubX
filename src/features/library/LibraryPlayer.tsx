@@ -43,7 +43,7 @@ function PlaybackSession({ item, onBack }: Props) {
         <Button className="ios-nav-btn" aria-label={tr("common.back")} onClick={onBack}><IBack size={20} /></Button>
         <h1 className="min-w-0 truncate text-base font-semibold">{title}</h1>
       </header>
-      <Player className="min-h-0 w-full flex-1" src={librarySrc(item)} preferDirect autoPlay
+      <Player className="min-h-0 w-full flex-1" src={librarySrc(item)} onBackToLibrary={onBack} preferDirect autoPlay
         initialStartTime={item.info.resume} chapters={item.info.chapters}
         onProgress={report.time} onMediaDuration={report.duration} onPlaying={report.play}
         onTogglePlay={playing => { if (!playing) report.pause(); }} onEnded={() => report.finish(true)}

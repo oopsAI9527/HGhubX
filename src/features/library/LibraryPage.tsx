@@ -1,13 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { fmtTime } from "../../shared/api/api";
 import { tr, useLocale } from "../../shared/i18n";
-import { SourceSelect } from "../../shared/ui/SourceSelect";
-import { IBack, IPlus, ITrash, IChevR, IFilm, ILayers, IPlayF } from "../../shared/ui/icons";
+import { useNavigation } from "../../shared/model/store";
+import { selectLibrary, useLibrarySource } from "../../shared/model/librarySource";
+import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
+import { LibraryWall, LibraryHome } from "./LibraryWall";
+import { IBack, IPlus, ITrash, IChevR, ILayers } from "../../shared/ui/icons";
 import { Button, Form, Input, Surface } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import { registerOverlayBack } from "../../shared/lib/back";
-import { ConfirmDialog, Empty, Toggle } from "../../shared/ui/ui";
-import { LibraryItemText } from "./LibraryItemText";
+import { ConfirmDialog, Toggle } from "../../shared/ui/ui";
+import { LibraryPoster } from "./LibraryPoster";
 import LibraryPlayer from "./LibraryPlayer";
 import { labels, services, useLibrary, type LibraryBrowser } from "./useLibrary";
 
@@ -55,56 +58,6 @@ function ConnectionForm({ browser }: { browser: LibraryBrowser }) {
   );
 }
 
-function DirectoryList({ browser }: { browser: LibraryBrowser }) {
-  const { current, busy, error, open, loadMore } = browser;
-  const [query, setQuery] = useState("");
-  const list = useRef<HTMLDivElement>(null);
-  const previousCount = useRef(0);
-  const count = current?.items.length ?? 0;
-  useLayoutEffect(() => {
-    const root = list.current;
-    if (!root || !current || busy) return;
-    const previous = previousCount.current;
-    previousCount.current = count;
-    const active = document.activeElement;
-    if (active && active !== document.body && !root.contains(active) && !active.closest(".ios-dialog")) return;
-    if (previous && active !== document.body && active !== root.querySelector("[data-more]")) return;
-    const index = previous && previous < count ? previous : current.selected;
-    root.querySelector<HTMLElement>(`[data-row="${index}"]`)?.focus();
-  }, [busy, count, current]);
-  if (!current) return null;
-  const term = query.trim().toLowerCase();
-  const rows = current.items.map((item, index) => ({ item, index }))
-    .filter(({ item }) => !term || item.title.toLowerCase().includes(term));
-  return (
-    <div ref={list} role="region" aria-label={tr("library.browse")} className="grid min-w-0 grid-cols-1 gap-3">
-      {count > 0 && <Input type="search" value={query} onChange={e => setQuery(e.target.value)}
-        aria-label={tr("library.searchLoaded")} placeholder={tr("library.searchLoaded")}
-        className="min-h-11 w-full min-w-0 rounded-(--r-ctl) bg-s2 px-3 text-[16px]" />}
-      {term && !rows.length && <Empty icon={<IFilm />} title={tr("library.noMatches")} />}
-      {browser.opening && <div role="status" className="text-center text-sm text-mut">{tr("library.opening")}</div>}
-      {count > 0 && (
-        <Surface className="overflow-hidden rounded-(--r-md) bg-s1">
-          {rows.map(({ item, index }) => (
-            <Button key={index} data-row={index} data-autofocus={index === current.selected || undefined}
-              aria-disabled={busy} onClick={() => open(index)}
-              className="flex min-h-14 w-full items-center gap-3 px-3 py-2 text-left text-sm text-on pressable">
-              {item.folder ? <ILayers size={18} className="shrink-0 text-mut" /> : <IPlayF size={18} className="shrink-0 text-primary" />}
-              <LibraryItemText item={item} />
-              {item.folder && <IChevR size={14} className="shrink-0 text-mut" />}
-            </Button>
-          ))}
-        </Surface>
-      )}
-      {busy && <div className="flex justify-center py-4"><Loader label={tr("common.loading")} /></div>}
-      {error && <p role="alert" className="text-center text-sm text-danger">{tr(error)}</p>}
-      {!count && !busy && !error && <Empty icon={<IFilm />} title={tr("library.empty")} />}
-      {(error || current.more) && <Button data-more="" variant="secondary" className="min-h-11 rounded-(--r-ctl)"
-        onClick={loadMore} aria-disabled={busy}>{error ? tr("common.retry") : tr("common.loadMore")}</Button>}
-    </div>
-  );
-}
-
 function ServerList({ browser }: { browser: LibraryBrowser }) {
   const [removeId, setRemoveId] = useState("");
   const removing = browser.saved.find(s => s.id === removeId);
@@ -116,7 +69,7 @@ function ServerList({ browser }: { browser: LibraryBrowser }) {
       const selected = browser.connections.some(c => c.savedId === server.id && c.id === browser.activeId);
       return <Surface key={server.id} className="min-w-0 rounded-(--r-md) bg-s1 p-3">
         <Button className="flex min-h-12 w-full items-center gap-3 text-left pressable" disabled={busy}
-          aria-pressed={selected} onClick={() => void browser.connectSaved(server.id)}>
+          aria-pressed={selected} onClick={() => browser.choose(server.id, server.name)}>
           <span className="grid size-10 shrink-0 place-items-center rounded-(--r-ctl) bg-primary/10 text-primary"><ILayers size={21} /></span>
           <span className="min-w-0 flex-1">
             <span className="block truncate font-semibold text-on">{server.name}</span>
@@ -140,16 +93,16 @@ function RecentShelf({ browser }: { browser: LibraryBrowser }) {
   if (browser.historyFailed) return <p role="alert" className="text-sm text-danger">{tr("library.historyFailed")}</p>;
   if (!browser.recent.length) return null;
   return <section className="min-w-0">
-    <h2 className="mb-2 text-[17px] font-semibold text-on">{tr("library.recent")}</h2>
+    <h2 className="mb-2 text-[17px] font-semibold text-on">{browser.recent.some(item => item.resume > 0) ? tr("feed.continueWatching") : tr("library.recent")}</h2>
     <div className="flex gap-3 overflow-x-auto pb-2">
-      {browser.recent.map(item => <Surface key={item.id} className="relative w-52 shrink-0 rounded-(--r-md) bg-s1 p-3">
-        <Button className="grid w-full gap-2 text-left pressable" disabled={browser.busy} onClick={() => void browser.openRecent(item)}>
-          <IPlayF size={20} className="text-primary" />
-          <span className="truncate text-sm font-semibold text-on">{item.title}</span>
-          <span className="text-xs text-mut tabular-nums">{item.resume ? fmtTime(item.resume) : tr("common.play")}</span>
+      {browser.recent.map(item => <Surface key={item.id} className="relative w-52 shrink-0 rounded-(--r-md) bg-s1 overflow-hidden">
+        <Button className="grid w-full grid-cols-1 gap-2 pb-2 text-left pressable" disabled={browser.busy} onClick={() => void browser.openRecent(item)}>
+          <LibraryPoster item={item} wide className="aspect-video w-full" />
+          <span className="truncate px-2 text-sm font-semibold text-on">{item.title}</span>
+          <span className="px-2 text-xs text-mut tabular-nums">{item.resume ? fmtTime(item.resume) : tr("common.play")}</span>
           {!!item.duration && <span className="h-1 overflow-hidden rounded-full bg-s2"><span className="block h-full bg-primary" style={{ width: Math.min(100, item.resume / item.duration * 100) + "%" }} /></span>}
         </Button>
-        <Button className="absolute right-0 top-0 grid size-11 place-items-center text-mut" aria-label={tr("common.delete")}
+        <Button className="absolute right-0 top-0 grid size-11 place-items-center rounded-full bg-black/50 text-white" aria-label={tr("common.delete")}
           onClick={() => void browser.removeRecent(item)}><ITrash size={15} /></Button>
       </Surface>)}
     </div>
@@ -158,44 +111,57 @@ function RecentShelf({ browser }: { browser: LibraryBrowser }) {
 
 export default function LibraryPage({ active }: { active: boolean }) {
   useLocale();
-  const browser = useLibrary(() => {}, active);
-  const { current, playing, activeId, connections, back, saved, savedBusy, busy, adding } = browser;
+  const source = useLibrarySource();
+  const { tab, setTab } = useNavigation();
+  const browser = useLibrary(() => {}, active, (id, name) => {
+    setTab("home", "root");
+    selectLibrary(id, name);
+  });
+  const { current, playing, activeId, back, saved, savedBusy, busy, adding } = browser;
+  const selected = !!source.id;
+  const view = selected ? tab : "library";
+  const previous = useRef(view);
   const inner = !!current?.parent || adding;
+  const managing = view === "library" && (selected || !current);
+  const form = managing && (adding || (!saved.length && !selected));
+  useLayoutEffect(() => {
+    if (previous.current === view) return;
+    previous.current = view;
+    if (adding) browser.cancelAdd();
+    browser.goRoot();
+  }, [view, browser, adding]);
   useLayoutEffect(() => {
     if (!active || playing || !inner) return;
     return registerOverlayBack(() => { back(); return true; });
   }, [active, playing, inner, back]);
-  const options = connections.map(({ id, name }) => ({ value: id, label: name }));
-  if (options.length > 1) options.unshift({ value: "all", label: tr("library.allServers") });
-  const form = !current && (adding || !saved.length);
-  const showServers = !!saved.length && !inner;
-  return <div className="ios-page absolute inset-0 flex flex-col bg-bg">
+  const search = view === "search" && !inner;
+  const browse = () => setTab("category", "root");
+  const title = current?.title || (browser.editing ? tr("library.editServer") : form ? tr("library.addServer")
+    : search ? tr("common.search") : view === "category" ? tr("nav.categories") : tr("library.title"));
+  return <div className="ios-page absolute inset-0 flex flex-col bg-bg text-on">
     <header className="ios-page-heading flex shrink-0 items-center gap-2">
       {inner && <Button className="ios-icon-button" aria-label={tr("common.back")} onClick={back}><IBack size={20} /></Button>}
-      <h1 className="ios-page-title min-w-0 flex-1 truncate text-on">{current?.title || (browser.editing ? tr("library.editServer") : adding ? tr("library.addServer") : tr("library.title"))}</h1>
-      {!form && browser.canAdd && <Button className="ios-filter-pill flex min-h-11 shrink-0 items-center gap-1 text-primary" disabled={busy || savedBusy} onClick={browser.addServer}>
+      {view !== "home" || inner ? <h1 className="ios-page-title min-w-0 flex-1 truncate">{title}</h1> : null}
+      {!inner && <ActiveSourcePill />}
+      {view === "home" && !inner && <Button className="ml-auto min-h-11 text-primary" onClick={() => setTab("search", "root")}>{tr("common.search")}</Button>}
+      {managing && !form && <Button className="ios-filter-pill flex min-h-11 shrink-0 items-center gap-1 text-primary" disabled={busy || savedBusy} onClick={browser.addServer}>
         <IPlus size={17} />{tr("library.addServer")}
       </Button>}
+      {!selected && current && !inner && <Button className="min-h-11 text-mut" onClick={() => browser.disconnect(activeId)}>{tr("library.disconnect")}</Button>}
     </header>
-    <div className="ios-page-body scroll-y min-h-0 flex-1 pb-28 pt-3">
+    <div key={JSON.stringify([view, current?.parent])} className="ios-page-body scroll-y min-h-0 flex-1 pb-28 pt-3">
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-5">
         {browser.savedError && <p role="alert" className="text-sm text-danger">{tr("library.saveFailed")}</p>}
-        {savedBusy ? <Loader label={tr("common.loading")} /> : <div className={showServers && current ? "grid grid-cols-1 items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]" : "grid grid-cols-1 gap-4"}>
-          {showServers && <ServerList browser={browser} />}
-          {form ? <Surface className="mx-auto w-full max-w-xl rounded-(--r-md) bg-s1 p-4">
-            <ConnectionForm browser={browser} />
-          </Surface> : current ? <section className="grid min-w-0 grid-cols-1 gap-4">
-            <div className="flex min-w-0 items-center justify-between gap-2">
-              {connections.length > 1 ? <SourceSelect label={tr("library.title")} value={activeId || "all"}
-                groups={[{ options }]} onChange={id => browser.switchServer(id === "all" ? "" : id)} /> :
-                <h2 className="truncate font-semibold text-on">{connections[0]?.name}</h2>}
-              {activeId && <Button className="min-h-11 shrink-0 text-sm text-mut" onClick={() => browser.disconnect(activeId)}>{tr("library.disconnect")}</Button>}
-            </div>
-            <RecentShelf browser={browser} />
-            <DirectoryList key={JSON.stringify([activeId, current.parent])} browser={browser} />
-          </section> : busy ? <Loader label={tr("common.loading")} /> : null}
-          {!current && !form && browser.error && <p className="text-sm text-danger" role="alert">{tr(browser.error)}</p>}
-        </div>}
+        {browser.opening && <div role="status">{tr("library.opening")}</div>}
+        {savedBusy ? <Loader label={tr("common.loading")} /> : form ? <Surface className="mx-auto w-full max-w-xl rounded-(--r-md) bg-s1 p-4">
+          <ConnectionForm browser={browser} />
+        </Surface> : managing ? <ServerList browser={browser} /> : !current ? busy ? <Loader label={tr("common.loading")} /> :
+          <div className="grid gap-3 text-center">
+            <p role="alert">{tr("library.connectFailed")}</p>
+            <Button variant="primary" className="min-h-11" onClick={() => selectLibrary(source.id, source.name)}>{tr("common.retry")}</Button>
+            <Button className="min-h-11 text-primary" onClick={() => setTab("library", "root")}>{tr("library.saved")}</Button>
+          </div> : view === "home" && !inner ? <LibraryHome browser={browser} browse={browse}><RecentShelf browser={browser} /></LibraryHome>
+          : <LibraryWall browser={browser} search={search} />}
       </div>
     </div>
     {active && playing && <LibraryPlayer item={playing} onBack={back} />}

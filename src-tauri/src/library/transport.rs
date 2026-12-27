@@ -22,7 +22,7 @@ pub(super) struct Server {
     pub(super) dav_user: Option<String>,
 }
 
-// 不走系统代理，解析器没有回退路径。所有目录和媒体共用本次连接核准的地址。
+// 不走系统代理，解析器没有回退路径。原站共用连接时核准的地址，跨源媒体另行固定。
 struct Pin {
     host: String,
     addresses: Vec<SocketAddr>,
@@ -125,6 +125,28 @@ fn auth(config: LibraryConfig, device: &str) -> Checked<(HeaderMap, Option<Strin
     Ok((headers, user, secret))
 }
 
+async fn pinned_client(url: &Url) -> Checked<Client> {
+    let pin = Pin {
+        host: url.host_str().ok_or(())?.to_owned(),
+        addresses: network_policy::resolve_target(url, true)
+            .await
+            .map_err(|_| ())?,
+    };
+    let builder = Client::builder()
+        .tls_backend_preconfigured(net_pool::rustls_client_config().map_err(|_| ())?)
+        .https_only(true)
+        .no_proxy()
+        .dns_resolver(Arc::new(pin))
+        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        .no_gzip()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(22));
+    net_pool::apply_transport_defaults(builder)
+        .build()
+        .map_err(|_| ())
+}
+
 impl Server {
     pub async fn connect(mut config: LibraryConfig, device: Option<String>) -> Checked<Self> {
         let kind = config.kind;
@@ -149,25 +171,7 @@ impl Server {
             Some(id) => id,
             None => opaque()?,
         };
-        let pin = Pin {
-            host: base.host_str().ok_or(())?.to_owned(),
-            addresses: network_policy::resolve_target(&base, true)
-                .await
-                .map_err(|_| ())?,
-        };
-        let builder = Client::builder()
-            .tls_backend_preconfigured(net_pool::rustls_client_config().map_err(|_| ())?)
-            .https_only(true)
-            .no_proxy()
-            .dns_resolver(Arc::new(pin))
-            .redirect(reqwest::redirect::Policy::none())
-            .referer(false)
-            .no_gzip()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(22));
-        let client = net_pool::apply_transport_defaults(builder)
-            .build()
-            .map_err(|_| ())?;
+        let client = pinned_client(&base).await?;
         // Only a fixed endpoint on the pinned, redirect-free client may receive
         // the password. Only the issued token can be retained after explicit save.
         let own_login = matches!(kind, Kind::Emby | Kind::Jellyfin)
@@ -239,6 +243,67 @@ impl Server {
             .request(method, url)
             .headers(self.headers.clone())
             .header(header::ACCEPT_ENCODING, "identity"))
+    }
+
+    pub(super) async fn media_get(&self, url: Url, range: &str) -> Checked<Response> {
+        const MAX_REDIRECTS: usize = 5;
+        let mut request = self.request(Method::GET, url)?;
+        let mut authenticated = true;
+        for hop in 0..=MAX_REDIRECTS {
+            let response = request
+                .header(header::RANGE, range)
+                .send()
+                .await
+                .map_err(|_| ())?;
+            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                return Ok(response);
+            }
+            if hop == MAX_REDIRECTS {
+                return Err(());
+            }
+            let locations = response.headers().get_all(header::LOCATION);
+            let mut values = locations.iter();
+            let location = values.next().ok_or(())?.to_str().map_err(|_| ())?;
+            if values.next().is_some()
+                || location.trim().is_empty()
+                || location.len() > 8192
+                || location.contains('\\')
+                || location.chars().any(char::is_control)
+            {
+                return Err(());
+            }
+            let next = network_policy::redirect_target_with_mode(response.url(), location, true)
+                .map_err(|_| ())?;
+            if next.scheme() != "https"
+                || next.port() == Some(0)
+                || next.fragment().is_some()
+                || next.as_str().len() > 8192
+            {
+                return Err(());
+            }
+            drop(response);
+
+            // 一旦离开原站授权路径，后续即使跳回也只构造匿名请求。
+            let original = next.origin() == self.base.origin();
+            // 代理可能二次解码路径。含编码分隔符或嵌套转义时不再附带认证头。
+            let path = next.path().to_ascii_lowercase();
+            authenticated &= original
+                && next.path().starts_with(self.base.path())
+                && !["%2f", "%5c", "%25", "%00"]
+                    .iter()
+                    .any(|part| path.contains(*part));
+            request = if authenticated {
+                self.request(Method::GET, next)?
+            } else {
+                let client = if original {
+                    self.client.clone()
+                } else {
+                    pinned_client(&next).await?
+                };
+                client.get(next).header(header::ACCEPT_ENCODING, "identity")
+            };
+        }
+        Err(())
     }
 
     pub fn title(&self, raw: &str) -> Checked<String> {

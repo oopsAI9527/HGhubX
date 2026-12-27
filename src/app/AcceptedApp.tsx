@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useLibrarySource } from "../shared/model/librarySource";
 import App from "./App";
 import { isMobile, platform, type SourceStateSnapshot } from "../shared/api/api";
 import { exitApp } from "../shared/lib/appLifecycle";
@@ -7,7 +8,7 @@ import { useEdgeSwipeBack } from "../shared/ui/hooks/useEdgeSwipeBack";
 import { usePendingDeepLink } from "../shared/lib/deepLink";
 import { installAndroidBrowserFetchBridge } from "../shared/lib/sourceBrowserFetch";
 import { usePendingSourceFile, type PendingSourceFile } from "../shared/lib/sourceFileImport";
-import { AppProvider, usePreferences, useSourceState } from "../shared/model/store";
+import { AppProvider, useNavigation, usePreferences, useSourceState } from "../shared/model/store";
 import { checkAppUpdateInBackground, useAppUpdateDialog } from "../shared/model/appUpdater";
 import { watchUpdateChecks } from "../shared/lib/updateSchedule";
 import { tr, useLocale } from "../shared/i18n";
@@ -241,13 +242,19 @@ function SourceGate() {
 
   useEffect(() => installAndroidBrowserFetchBridge(), []);
 
-  const readyForApp =
+  const library = useLibrarySource();
+  const { tab, setTab } = useNavigation();
+  useLayoutEffect(() => {
+    if (library.id) setTab("home", "root");
+  }, [library.id, setTab]);
+  const libraryEntry = !!library.id || tab === "library";
+  const readyForApp = libraryEntry ||
     sourceState === "unsupported" ||
     (sourceState !== null && Boolean(sourceState.activeSourceId));
   const showPreSource = sourceState !== null && sourceState !== "unsupported" && (!readyForApp || settingsOpen);
 
   const autoLineSupported =
-    readyForApp && (sourceState === "unsupported" || Boolean(activeSource?.capabilities.lines));
+    !libraryEntry && readyForApp && (sourceState === "unsupported" || Boolean(activeSource?.capabilities.lines));
 
   useEffect(() => {
     setAutoLineSupported(autoLineSupported);

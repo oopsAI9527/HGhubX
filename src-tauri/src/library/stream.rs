@@ -1,7 +1,7 @@
 use super::transport::{read, Server};
 use super::{failed, sessions, Checked, Target};
 use crate::media_range::{self, respond_body, respond_error, MediaBody};
-use reqwest::{header, Method, StatusCode};
+use reqwest::{header, StatusCode};
 use std::sync::Arc;
 use tauri::http::{HeaderValue, Response};
 use tokio::sync::Semaphore;
@@ -145,12 +145,7 @@ async fn fetch(
 ) -> Checked<Response<MediaBody>> {
     let hint = target.mime.ok_or(())?;
     let range = window.header();
-    let response = server
-        .request(Method::GET, target.url.clone())?
-        .header(header::RANGE, range.as_str())
-        .send()
-        .await
-        .map_err(|_| ())?;
+    let response = server.media_get(target.url.clone(), &range).await?;
     if (matches!(window, Window::Bytes(0, _)) || !response.status().is_success())
         && crate::playback_log::enabled()
     {

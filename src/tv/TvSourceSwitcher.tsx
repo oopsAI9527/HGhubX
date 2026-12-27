@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { services, type LibraryBrowser } from "../features/library/useLibrary";
 import { api, type SourceStateSnapshot } from "../shared/api/api";
 import { formatUserError } from "../shared/api/errorFormat";
 import { N_, tr } from "../shared/i18n";
@@ -16,10 +18,23 @@ import { readRecentSourceIds, RECENT_SOURCES_CHANGED_EVENT, STORAGE_KEYS } from 
 import { useTvSource } from "./TvProvider";
 import { TvModal } from "./ui";
 
-export default function TvSourceSwitcher({ onClose, onManage }: {
+export default function TvSourceSwitcher({ onClose, onManage, libraryActive, activeLibrary, onLibrary, onSource }: {
+  libraryActive: boolean;
+  activeLibrary: string;
+  onLibrary: (id: string) => void;
+  onSource: () => void;
   onClose: () => void;
   onManage: () => void;
 }) {
+  const [saved, setSaved] = useState<LibraryBrowser["saved"]>([]);
+  const [savedError, setSavedError] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void invoke<LibraryBrowser["saved"]>("library_saved_list").then(entries => {
+      if (alive) setSaved(entries);
+    }).catch(() => { if (alive) setSavedError(true); });
+    return () => { alive = false; };
+  }, []);
   const { sourceState } = useTvSource();
   const initialState = sourceState && sourceState !== "unsupported" ? sourceState : null;
   const [state, setState] = useState<SourceStateSnapshot | null>(initialState);
@@ -119,7 +134,7 @@ export default function TvSourceSwitcher({ onClose, onManage }: {
   const activate = async (id: string, active: boolean) => {
     if (busyId) return;
     if (active) {
-      onClose();
+      onSource();
       return;
     }
     setBusyId(id);
@@ -128,7 +143,7 @@ export default function TvSourceSwitcher({ onClose, onManage }: {
       const next = await api.sourceActivate(id);
       setState(next);
       notifySourceChanged(next);
-      onClose();
+      onSource();
     } catch (e) {
       setError(formatUserError(e, N_("network.switchFailed")));
     } finally {
@@ -154,6 +169,30 @@ export default function TvSourceSwitcher({ onClose, onManage }: {
         </div>
       }
     >
+      <section className="tv-library-saved">
+        <h2>{tr("library.saved")}</h2>
+        {savedError && <p role="alert" className="tv-lan-error">{tr("library.saveFailed")}</p>}
+        <div className="tv-source-list" data-tv-region="switch-library" data-tv-columns="1">
+          {saved.map(({ id, name, kind }) => {
+            const selected = libraryActive && activeLibrary === id;
+            const service = services.find(entry => entry.value === kind);
+            return (
+              <button key={id} className={"tv-source-switch-item" + (selected ? " is-active" : "")}
+                aria-pressed={selected} data-tv-focus={"switch-library-" + id} data-tv-initial={selected || undefined}
+                disabled={!!busyId} onClick={() => onLibrary(id)}>
+                <span className="tv-source-head">
+                  <span className="tv-source-name">{name}</span>
+                  {service && <span className="tv-source-ver">{tr(service.label)}</span>}
+                </span>
+                {selected && <span className="tv-source-switch-status">{tr("common.active")}</span>}
+              </button>
+            );
+          })}
+          <button data-tv-focus="switch-library-add" disabled={!!busyId} onClick={() => onLibrary("")}>
+            {tr("library.addServer")}
+          </button>
+        </div>
+      </section>
       {loading && sources.length === 0 ? (
         <p className="tv-source-switch-empty" role="status">{tr("common.loadingPending")}</p>
       ) : error && sources.length === 0 ? (
@@ -189,6 +228,7 @@ export default function TvSourceSwitcher({ onClose, onManage }: {
           )}
           <div className="tv-source-list" role="radiogroup" aria-label={tr("common.switchSource")} data-tv-region="tv-source-switcher-list" data-tv-columns="1">
             {orderedSources.map((src) => {
+              const selected = !libraryActive && src.active;
               const switching = busyId === src.id;
               const entry = organizationEntry(organization, src.id);
               const pinned = entry.pinned;
@@ -196,11 +236,11 @@ export default function TvSourceSwitcher({ onClose, onManage }: {
               return (
                 <button
                   key={src.id}
-                  className={`tv-source-switch-item${src.active ? " is-active" : ""}${pinned ? " is-pinned" : ""}`}
+                  className={`tv-source-switch-item${selected ? " is-active" : ""}${pinned ? " is-pinned" : ""}`}
                   role="radio"
-                  aria-checked={src.active}
+                  aria-checked={selected}
                   data-tv-focus={`switch-src-${src.id}`}
-                  data-tv-initial={src.active ? "" : undefined}
+                  data-tv-initial={selected ? "" : undefined}
                   disabled={!!busyId}
                   onClick={() => void activate(src.id, src.active)}
                 >
@@ -215,7 +255,7 @@ export default function TvSourceSwitcher({ onClose, onManage }: {
                     {isDemoOfflineSource(src) && <span className="tv-badge">{tr("common.demo")}</span>}
                   </span>
                   <span className="tv-source-switch-status">
-                    {switching ? tr("settings.switching") : src.active ? tr("common.active") : ""}
+                    {switching ? tr("settings.switching") : selected ? tr("common.active") : ""}
                   </span>
                 </button>
               );

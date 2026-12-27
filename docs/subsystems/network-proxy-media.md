@@ -214,3 +214,7 @@ node scripts/test-ios-native-media.mjs
 P1 增加 `library_playback_info` 和 `library_report_playback`，仅根据当前连接签发的文件标识反查用户、条目与播放会话；请求发往原 HTTPS 服务，断开连接会取消在途任务。前端传秒数，宿主转换为每秒一千万刻度。原生轨道操作复用 `native_player_command` 的租约，动作是 `tracks`、`audio`、`subtitle`，不接受外部字幕地址。
 
 Emby、Jellyfin 的用户名与密码仅发送至同一受检地址的登录端点，不写入本地偏好或日志；登录返回的访问令牌保留在 Rust 连接内。连接释放时尽力注销本次密码登录创建的会话；手动提供的令牌不会被注销。
+
+### 媒体库取流和图片
+
+仅媒体 GET 由媒体库传输层手动处理 301、302、303、307、308，最多五跳。每跳校验公网 HTTPS 目标，跨源重新解析并固定地址；保留范围请求，一旦离开原授权路径即不再携带服务认证。登录、目录和图片不自动跳转。library_latest 和 library_search 只能在已有连接中发布条目；library_poster 通过已签发标识获取限量、限大小、核验类型的图片，不接受外部图片地址。

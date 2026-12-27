@@ -22,6 +22,7 @@ import { watchUpdateChecks } from "../shared/lib/updateSchedule";
 import HomePage from "./HomePage";
 import BrowsePage from "./BrowsePage";
 import SearchPage from "./SearchPage";
+import { selectedLibrary, selectLibrary } from "../features/library/selection";
 import TvMediaLibraryPage from "../features/library/TvLibraryDialog";
 import LibraryPage from "./LibraryPage";
 import SettingsPage from "./SettingsPage";
@@ -198,10 +199,13 @@ export default function TvApp(){
   useLocale();
   const tv=useTvSource(),actions=useTvActions(),prefs=useContentPreferences(),playback=usePlaybackPreferences(),hasUpdate=useTvHasUpdate();
   const sourceOrganization=useSourceOrganization();
-  const [tab,setTab]=useState<Tab>("home"),[visited,setVisited]=useState<Tab[]>(["home"]),[stack,setStack]=useState<Route[]>([]);
+  const [tab,setTab]=useState<Tab>(()=>selectedLibrary().id?"mediaLibrary":"home"),[visited,setVisited]=useState<Tab[]>([tab]),[stack,setStack]=useState<Route[]>([]);
   const [deepLink,clearDeepLink]=usePendingDeepLink();
   const [demoBusy,setDemoBusy]=useState(false);
   const [demoErr,setDemoErr]=useState("");
+  const [addingLibrary,setAddingLibrary]=useState(false);
+  const [libraryRevision,setLibraryRevision]=useState(0);
+  const [activeLibrary,setActiveLibrary]=useState("");
   const [sourceSwitcherOpen,setSourceSwitcherOpen]=useState(false);
   const [lanCookieSyncOpen,setLanCookieSyncOpen]=useState(false);
   const [settingsGroupRequest,setSettingsGroupRequest]=useState<{group:string;seq:number}|null>(null);
@@ -405,6 +409,21 @@ export default function TvApp(){
     if(next===navRef.current.tab&&navRef.current.stackLen===0){focusContent(pageRef.current);return;}
     rememberFocus(pageRef.current);setTab(next);setVisited(v=>v.includes(next)?v:[...v,next]);setStack([]);
   },[]);
+  const openLibrary=(id:string)=>{
+    setAddingLibrary(!id);
+    selectLibrary(id, "", !id);
+    setActiveLibrary(id);
+    setLibraryRevision(prev=>prev+1);
+    setSourceSwitcherOpen(false);
+    navigate("mediaLibrary");
+  };
+  const selectOrdinarySource=()=>{
+    setAddingLibrary(false);
+    selectLibrary("");
+    setActiveLibrary("");
+    setSourceSwitcherOpen(false);
+    if(mediaActive)navigate(defaultTab);
+  };
   const goHome=useCallback(()=>{navigate("home");},[navigate]);
   const metadata=useCallback((content:TvContent)=>{void indexMetadata(navRef.current.source,[content]).catch(()=>{});void saveContent(content).catch(()=>{});},[]);
   const playFromDetail=useCallback((content:TvContent,part:string,seconds=0)=>{
@@ -470,12 +489,10 @@ export default function TvApp(){
               <div className="tv-demo-entry-body">
                 <p>{tr("tv.demoSourceDesc")}</p>
               </div>
-              <div className="tv-demo-entry-actions" data-tv-region="source-demo" data-tv-columns={installedCount>0?"2":"1"}>
-                {installedCount>0&&(
-                  <button data-tv-focus="source-enable-installed" disabled={demoBusy} onClick={()=>setSourceSwitcherOpen(true)}>
-                    {tr("tv.enableInstalledSource")}
-                  </button>
-                )}
+              <div className="tv-demo-entry-actions" data-tv-region="source-demo" data-tv-columns="2">
+                <button data-tv-focus="source-enable-installed" disabled={demoBusy} onClick={()=>setSourceSwitcherOpen(true)}>
+                  {installedCount>0?tr("tv.enableInstalledSource"):tr("common.switchSource")}
+                </button>
                 <button data-tv-focus="source-try-demo" disabled={demoBusy} onClick={()=>void tryDemoOffline()}>
                   {demoBusy?tr("tv.loadingPending"):tr("source.tryOfflineDemoSource")}
                 </button>
@@ -502,7 +519,11 @@ export default function TvApp(){
         )}
         <TvErrorBoundary name={`tv-tab:${name}`} resetKeys={name==="mediaLibrary"?[name]:[name,tv.sourceKey]} onHome={name!==defaultTab?()=>navigate(defaultTab):undefined}>
           <TvTabActiveContext.Provider value={tab===name&&!current}>
-            {name==="mediaLibrary"&&mediaActive&&!current&&<TvMediaLibraryPage onClose={back}/>}
+            {name==="mediaLibrary"&&mediaActive&&!current&&<TvMediaLibraryPage
+              startAdding={addingLibrary} onAddHandled={()=>{setAddingLibrary(false);}}
+              key={libraryRevision} onClose={back} onActiveChange={id=>{if(id && selectedLibrary().id!==id)selectLibrary(id);setActiveLibrary(id);}}
+              onSwitch={sourceSwitchAvailable?()=>setSourceSwitcherOpen(true):undefined}
+            />}
             {name==="home"&&<HomePage active={tab==="home"&&!current} onOpen={open}/>}{name==="browse"&&<BrowsePage active={tab==="browse"&&!current} onOpen={open}/>}{name==="search"&&<SearchPage key={tv.sourceKey} source={tv.source} paused={playing||tab!=="search"||!!current} allowVideos={!activeSource||activeSource.capabilities.home} allowPosts={!activeSource||activeSource.capabilities.posts} onOpen={open} onOpenCrossSource={openCrossSourceContent}/>}{name==="library"&&<LibraryPage active={tab==="library"&&!current} onOpen={open} onOpenFavorite={openFavoriteDirect} onGoHome={goHome}/>}{name==="settings"&&<SettingsPage active={tab==="settings"&&!current} requestedGroup={settingsGroupRequest}/>}
           </TvTabActiveContext.Provider>
         </TvErrorBoundary>
@@ -536,7 +557,9 @@ export default function TvApp(){
     )}
     {globalNotice&&<div className="tv-notice" role="alert">{globalNotice}</div>}
     {tv.syncNotice&&<div className="tv-sync-toast" role="status">{tv.syncNotice}</div>}
-    {sourceSwitcherOpen&&sourceSwitchAvailable&&<TvSourceSwitcher onClose={()=>setSourceSwitcherOpen(false)} onManage={()=>{setSourceSwitcherOpen(false);setSettingsGroupRequest(prev=>({group:"sources",seq:(prev?.seq??0)+1}));navigate("settings");}}/>}
+    {sourceSwitcherOpen&&sourceSwitchAvailable&&<TvSourceSwitcher
+      libraryActive={mediaActive} activeLibrary={activeLibrary} onLibrary={openLibrary} onSource={selectOrdinarySource}
+      onClose={()=>setSourceSwitcherOpen(false)} onManage={()=>{setSourceSwitcherOpen(false);setSettingsGroupRequest(prev=>({group:"sources",seq:(prev?.seq??0)+1}));navigate("settings");}}/>}
     {deepLink&&<TvDeepLinkImportModal key={deepLink} input={deepLink} onClose={clearDeepLink}/>}
     {incomingHandoff&&(()=>{
       const payload=incomingHandoff.payload;

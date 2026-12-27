@@ -79,3 +79,44 @@
   font-weight: normal;
   opacity: .8;
 }
+.tv-media-library .tv-page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tv-media-library .tv-page-heading button { flex: none; margin-left: 1rem; }
+.tv-library-shelf h2 { margin: .25rem 0 0; font-size: 1.1rem; }
+.tv-media-library .tv-library-shelf .tv-shelf-track > button,
+.tv-media-library .tv-shelf-track.tv-library-root > button {
+  display: flex;
+  align-items: center;
+  flex: 0 0 17rem;
+  text-align: left;
+}
+.tv-media-library .tv-shelf-track.tv-library-root > button {
+  flex-basis: auto;
+  max-width: 14rem;
+  padding: .45rem .8rem;
+}
+.tv-media-library .tv-shelf-track > button > span,
+.tv-library-shelf button > span > * {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tv-media-library .tv-shelf-track > button > span { flex: 1; margin-left: .55rem; }
+.tv-media-library .tv-shelf-track svg { flex: none; }
+.tv-library-shelf button > small { margin-left: .5rem; font-variant-numeric: tabular-nums; }
+.tv-media-library .tv-shelf-track > button > .tv-library-poster {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 4rem;
+  aspect-ratio: 2 / 3;
+  margin: 0;
+  border-radius: .5rem;
+}
+.tv-media-library .tv-library-poster img { width: 100%; height: 100%; object-fit: cover; }
+.tv-media-library .tv-shelf-track > button:has(.tv-library-poster) { height: auto; }

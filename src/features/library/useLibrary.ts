@@ -1,3 +1,4 @@
+import { labelLibrary, selectedLibrary, selectLibrary } from "../../shared/model/librarySource";
 import { drainProgress, playbackInfo, type PlaybackInfo } from "./progress";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -28,6 +29,7 @@ export type LibraryItem = {
   id: string;
   title: string;
   folder: boolean;
+  poster?: boolean;
   year?: number;
   overview?: string;
   episode?: number;
@@ -72,6 +74,7 @@ function listItem(item: LibraryItem): LibraryItem {
   const { id, title, folder, year, overview, episode, season } = item;
   const hasAddress = /:\/\/|^\s*\/\//;
   const result: LibraryItem = { id, title: hasAddress.test(title) ? "" : title, folder };
+  if (item.poster) result.poster = true;
   if (Number.isFinite(year)) result.year = year;
   if (typeof overview === "string" && !hasAddress.test(overview)) result.overview = overview;
   if (Number.isFinite(episode)) result.episode = episode;
@@ -105,7 +108,7 @@ function release(session: string) {
   void drainProgress(session).then(() => invoke("library_disconnect", { session })).catch(() => {});
 }
 
-export function useLibrary(onClose: () => void, enabled = true) {
+export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: string, name: string) => void) {
   const [saved, setSaved] = useState<Saved[]>([]);
   const [editing, setEditing] = useState("");
   const [serverName, setServerName] = useState("");
@@ -121,7 +124,7 @@ export function useLibrary(onClose: () => void, enabled = true) {
   const [draft, setDraft] = useState(() => blank("emby"));
   const [servers, setServers] = useState<Server[]>([]);
   const [activeId, setActiveId] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(() => selectedLibrary().adding);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [playing, setPlaying] = useState<(LibraryItem & { info: PlaybackInfo }) | null>(null);
   const [opening, setOpening] = useState(false);
@@ -336,8 +339,11 @@ export function useLibrary(onClose: () => void, enabled = true) {
       if (disposed) return;
       setSaved(entries);
       setSavedError(false);
-      const last = readLast();
-      const first = entries.find(entry => entry.id === last) ?? entries[0];
+      const choice = selectedLibrary();
+      const last = choice.id || (!onSelect && !choice.adding ? readLast() : null);
+      const first = entries.find(entry => entry.id === last) ?? (!choice.id && !onSelect && !choice.adding ? entries[0] : undefined);
+      if (first) labelLibrary(first.id, first.name);
+      else if (choice.id) setFormError(N_("library.connectFailed"));
       if (!restored.current && first && !sessions.current.size && !pending.current) void connectSaved(first.id, entries);
       restored.current = true;
     }).catch(() => { if (!disposed) setSavedError(true); })
@@ -362,6 +368,57 @@ export function useLibrary(onClose: () => void, enabled = true) {
     return () => { disposed = true; };
   }, [active?.id, active?.savedId, playing, enabled, adding, current?.parent, historyVersion]);
 
+  const session = sessions.current.get(activeId);
+  const remote = active?.kind === "emby" || active?.kind === "jellyfin";
+  const [latest, setLatest] = useState<LibraryItem[]>([]);
+  const [latestStatus, setLatestStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [refresh, setRefresh] = useState(0);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<LibraryItem[]>([]);
+  const [searchStatus, setSearchStatus] = useState<"loading" | "ready" | "failed" | "more">("ready");
+  useEffect(() => {
+    setLatest([]);
+    if (!session || !remote) { setLatestStatus("ready"); return; }
+    let live = true;
+    setLatestStatus("loading");
+    void invoke<Page>("library_latest", { session }).then(page => {
+      if (!live || sessions.current.get(activeId) !== session) return;
+      setLatest(page.items.map(listItem));
+      setLatestStatus("ready");
+    }).catch(() => { if (live) setLatestStatus("failed"); });
+    return () => { live = false; };
+  }, [activeId, session, remote, refresh]);
+
+  useEffect(() => {
+    setResults([]);
+    if (!session || !remote || !query.trim()) { setSearchStatus("ready"); return; }
+    let live = true;
+    setSearchStatus("loading");
+    const timer = window.setTimeout(() => {
+      void invoke<Page>("library_search", { session, query: query.trim() }).then(page => {
+        if (!live || sessions.current.get(activeId) !== session) return;
+        setResults(page.items.map(listItem));
+        setSearchStatus(page.more ? "more" : "ready");
+      }).catch(() => { if (live) setSearchStatus("failed"); });
+    }, 380);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [activeId, session, remote, query, refresh]);
+
+  function goRoot() {
+    if (!active) return;
+    if (opening || active.path.length > 1) invalidate();
+    setPlaying(null);
+    if (active.path.length > 1) save({ ...active, path: [active.path[0]], fromAggregate: false });
+  }
+
+  function openLatest(item: LibraryItem) {
+    if (!active || pending.current || (!latest.includes(item) && !results.includes(item))) return;
+    if (!item.folder) { void playFile(active, item); return; }
+    const next = { ...active, path: [active.path[0], directory(item)], fromAggregate: false };
+    save(next);
+    void read(next);
+  }
+
   function editSaved(id: string) {
     const record = saved.find(entry => entry.id === id);
     if (!record || pending.current) return;
@@ -381,6 +438,7 @@ export function useLibrary(onClose: () => void, enabled = true) {
       if (live) disconnect(live.id);
       setSaved(prev => prev.filter(entry => entry.id !== id));
       if (editing === id) clearForm("emby");
+      if (selectedLibrary().id === id) selectLibrary("");
       setSavedError(false);
     } catch { setSavedError(true); }
     finally { setSavedBusy(false); }
@@ -411,6 +469,12 @@ export function useLibrary(onClose: () => void, enabled = true) {
           return;
         }
       }
+      if (savedId && onSelect) {
+        release(handle);
+        onSelect(savedId, name);
+        return;
+      }
+      if (!onSelect && savedId) selectLibrary(savedId, name);
       attach(handle, draft.kind, name, savedId);
     } catch {
       if (request === pending.current) setFormError(N_("library.connectFailed"));
@@ -465,6 +529,9 @@ export function useLibrary(onClose: () => void, enabled = true) {
   }
 
   return {
+    latest, latestStatus, openLatest, goRoot, query, setQuery, remote, results, searchStatus,
+    retryDiscovery: () => setRefresh(v => v + 1),
+    choose: onSelect ?? ((id: string) => void connectSaved(id)),
     saved, savedBusy, savedError, editing, serverName, setServerName, saveEnabled, setSaveEnabled,
     editSaved, removeSaved, connectSaved, adding, recent, historyFailed,
     openRecent: (item: Recent) => active && recent.includes(item) && playFile(active, item),

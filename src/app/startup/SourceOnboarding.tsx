@@ -4,7 +4,8 @@ import {
   type SourceStateSnapshot, type SubscriptionPreview, type SubscriptionSiteInput,
 } from "../../shared/api/api";
 import { formatSourceImportError, formatUserError } from "../../shared/api/errorFormat";
-import { useToast } from "../../shared/model/store";
+import { selectLibrary } from "../../shared/model/librarySource";
+import { useNavigationActions, useToast } from "../../shared/model/store";
 import { sourceDisplayName } from "../../shared/model/sourceOrganization";
 import { useSourceOrganization } from "../../shared/model/useSourceOrganization";
 import { Button, Surface, TextArea } from "../../shared/ui/ios/controls";
@@ -34,6 +35,11 @@ export default function SourceOnboarding({
   onOpenSettings: () => void;
 }) {
   const toast = useToast();
+  const { setTab } = useNavigationActions();
+  const openLibrary = (adding: boolean) => {
+    setTab("library", "root");
+    selectLibrary("", "", adding);
+  };
   const sourceOrganization = useSourceOrganization();
   const updateDescription = useId();
   const [draft, setDraft] = useState("");
@@ -313,6 +319,14 @@ export default function SourceOnboarding({
               </>
             )}
           </Surface>
+
+          {"__TAURI_INTERNALS__" in window && (
+            <Surface className="rounded-(--r-lg) bg-s2 p-3.5 flex flex-wrap items-center gap-3">
+              <span className="flex-1 text-[13px] font-medium text-on">{tr("library.title")}</span>
+              <Button variant="secondary" disabled={busy} className="min-h-11 px-3" onClick={() => openLibrary(false)}>{tr("account.manage")}</Button>
+              <Button variant="secondary" disabled={busy} className="min-h-11 px-3" onClick={() => openLibrary(true)}>{tr("library.addServer")}</Button>
+            </Surface>
+          )}
 
           <Surface className="rounded-(--r-lg) bg-s2 p-3.5 flex items-center justify-between gap-3">
             <div className="min-w-0">

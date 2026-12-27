@@ -1,8 +1,11 @@
+import { invoke } from "@tauri-apps/api/core";
+import { selectLibrary, useLibrarySource } from "../../shared/model/librarySource";
+import type { LibraryBrowser } from "../library/useLibrary";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api, hasBrowsableSourceOrigin, isMobile, type SourceStateSnapshot } from "../../shared/api/api";
 import { tracePlayback } from "../../shared/diagnostics/playbackDiagnostics";
 import { openSiteAccess } from "../../shared/model/quickOverlays";
-import { useSourceState, useToast } from "../../shared/model/store";
+import { useNavigation, usePlaybackChrome, useSourceState, useToast } from "../../shared/model/store";
 import { Button, Surface } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
@@ -37,6 +40,29 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
   onManage: () => void;
 }) {
   const { sourceState } = useSourceState();
+  const { tab, setTab } = useNavigation();
+  const { setTheater } = usePlaybackChrome();
+  const library = useLibrarySource();
+  const inLibrary = !!library.id || tab === "library";
+  const [servers, setServers] = useState<LibraryBrowser["saved"]>([]);
+  const [serverError, setServerError] = useState(false);
+  useEffect(() => {
+    if (!open || !("__TAURI_INTERNALS__" in window)) return;
+    let closed = false;
+    setServers([]);
+    setServerError(false);
+    void invoke<LibraryBrowser["saved"]>("library_saved_list").then(entries => {
+      if (!closed) setServers(entries);
+    }).catch(() => { if (!closed) setServerError(true); });
+    return () => { closed = true; };
+  }, [open]);
+  const chooseLibrary = (server?: LibraryBrowser["saved"][number], adding = false) => {
+    if (activationRef.current) return;
+    setTheater(false);
+    setTab(server ? "home" : "library", "root");
+    selectLibrary(server?.id ?? "", server?.name, adding);
+    onClose();
+  };
   const toast = useToast();
   const providerSnapshot = sourceState === "unsupported" ? null : sourceState;
   const providerSnapshotRef = useRef(providerSnapshot);
@@ -149,7 +175,10 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
     };
   }, [open, load]);
 
-  const installed = state?.sources ?? [];
+  const installed = useMemo(() => {
+    const items = state?.sources ?? [];
+    return inLibrary ? items.map(item => item.active ? { ...item, active: false } : item) : items;
+  }, [state, inLibrary]);
   useEffect(() => {
     if (open && installed.length > 0) primeCachedSourceIcons(installed);
   }, [open, installed]);
@@ -255,6 +284,12 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
 
   const selectSource = async (id: string, name: string, active: boolean) => {
     if (activationRef.current) return;
+    if (inLibrary && (state?.activeSourceId === id || state?.sources.some(item => item.active && item.id === id))) {
+      setTab("home", "root");
+      selectLibrary("");
+      onClose();
+      return;
+    }
     if (active) {
       onClose();
       return;
@@ -267,6 +302,10 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
     try {
       const next = await api.sourceActivate(id);
       notifySourceChanged(next);
+      if (inLibrary) {
+        setTab("home", "root");
+        selectLibrary("");
+      }
       toast(tr("settings.enabled", name), "ok");
       onClose();
       outcome = "ok";
@@ -287,6 +326,22 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
         closeDisabled={!!busyId}
       />
 
+      {"__TAURI_INTERNALS__" in window && <section className="mx-4 mb-2 max-h-[26dvh] shrink-0 overflow-y-auto rounded-(--r-md) bg-s2 p-2" aria-label={tr("library.saved")}>
+        <div className="flex flex-wrap items-center gap-3 px-2">
+          <h3 className="flex-1 text-sm font-semibold text-on">{tr("library.saved")}</h3>
+          <Button disabled={!!busyId} className="min-h-11 text-sm text-primary" onClick={() => chooseLibrary()}>{tr("account.manage")}</Button>
+          <Button disabled={!!busyId} className="min-h-11 text-sm text-primary" onClick={() => chooseLibrary(undefined, true)}>{tr("library.addServer")}</Button>
+        </div>
+        {serverError && <p role="alert" className="text-sm text-danger">{tr("library.saveFailed")}</p>}
+        {servers.filter(s => (s.name + " " + s.kind).toLowerCase().includes(effectiveQuery.trim().toLowerCase())).map(server =>
+          <Button key={server.id} disabled={!!busyId} aria-pressed={library.id === server.id}
+            className="flex min-h-11 w-full items-center gap-3 rounded-(--r-ctl) px-2 text-left text-on aria-pressed:bg-primary/10"
+            onClick={() => chooseLibrary(server)}>
+            <span className="min-w-0 flex-1 truncate font-medium">{server.name}</span>
+            <span className="text-xs uppercase text-mut">{server.kind}</span>
+            {library.id === server.id && <ICheck size={16} className="text-primary" />}
+          </Button>)}
+      </section>}
       {loading && !state ? (
         <div className="flex justify-center px-4 py-6"><Loader /></div>
       ) : error && installed.length === 0 ? (

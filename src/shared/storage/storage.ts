@@ -25,6 +25,7 @@ export const STORAGE_KEYS = {
   dynamicColorStyle: "hghubx_dynamic_color_style_v1",
   dynamicColorSpec: "hghubx_dynamic_color_spec_v1",
   dynamicColorCache: "hghubx_dynamic_color_cache_v1",
+  librarySource: "hghubx_library_source_v1",
   lastLibrary: "hghubx_last_library_v1",
   directPlayer: "hghubx_direct_player_v1",
   backgroundPlay: "hghubx_bg_play_v1",

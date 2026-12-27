@@ -1,4 +1,6 @@
+import { LibraryPoster } from "./LibraryPoster";
 import { useLayoutEffect, useRef, useState } from "react";
+import { fmtTime } from "../../shared/api/api";
 import { tr, useLocale } from "../../shared/i18n";
 import { IChevR, ILayers, IPlayF } from "../../shared/ui/icons";
 import { focusElement, useRemoteScope } from "../../tv/remote";
@@ -156,6 +158,9 @@ function TvDirectory({ browser }: { browser: LibraryBrowser }) {
   const root = useRef<HTMLDivElement>(null);
   const previous = useRef(0);
   const count = current?.items.length ?? 0;
+  const home = current?.parent === null;
+  const latest = home ? (browser.latest ?? []) : [];
+  const recent = home ? browser.recent : [];
   useLayoutEffect(() => {
     const el = root.current;
     if (!el || !current || (busy && count) || el.closest("[inert]")) return;
@@ -167,6 +172,7 @@ function TvDirectory({ browser }: { browser: LibraryBrowser }) {
     const target = start && start < count ? start : current.selected;
     focusElement(el.querySelector<HTMLElement>(`[data-tv-focus="library-row-${target}"]`)
       ?? el.querySelector<HTMLElement>("[data-tv-initial]")
+      ?? el.querySelector<HTMLElement>(".tv-shelf-track button:not(:disabled)")
       ?? el.querySelector<HTMLElement>('[aria-current="page"]'));
   }, [current, count, busy]);
   if (!current) return null;
@@ -190,26 +196,40 @@ function TvDirectory({ browser }: { browser: LibraryBrowser }) {
         </button>}
       </div>
       {browser.historyFailed && <p role="alert" className="tv-lan-error">{tr("library.historyFailed")}</p>}
-      {!!browser.recent.length && <section>
-        <h2>{tr("library.recent")}</h2>
-        <div className="tv-options" data-tv-region="library-recent">
-          {browser.recent.map((item, index) => <button key={item.id} data-tv-focus={"library-resume-" + index}
-            disabled={busy} onClick={() => void browser.openRecent(item)}>{item.title}</button>)}
+      {recent.length > 0 && <section className="tv-shelf tv-library-shelf">
+        <h2>{tr("feed.continueWatching")}</h2>
+        <div className="tv-shelf-track" data-tv-region="library-recent" data-tv-columns={recent.length}>
+          {recent.map((item, index) => <button key={item.id} data-tv-focus={"library-resume-" + index}
+            disabled={busy} onClick={() => void browser.openRecent(item)}>
+            <LibraryPoster item={item} wide className="tv-library-poster" /><span>{item.title || tr("library.untitled")}</span>
+            {item.resume > 0 && <small>{fmtTime(item.resume)}</small>}
+          </button>)}
+        </div>
+      </section>}
+      {latest.length > 0 && <section className="tv-shelf tv-library-shelf">
+        <h2>{tr("library.latest")}</h2>
+        <div className="tv-shelf-track" data-tv-region="library-latest" data-tv-columns={latest.length}>
+          {latest.map((item, index) => <button key={item.id} data-tv-focus={"library-latest-" + index}
+            disabled={busy} onClick={() => void browser.openLatest(item)}>
+            <LibraryPoster item={item} className="tv-library-poster" />
+            <LibraryItemText item={item} />
+          </button>)}
         </div>
       </section>}
       {browser.opening && <p role="status" className="tv-lan-muted">{tr("library.opening")}</p>}
       {busy && !count && <div tabIndex={0} data-tv-focus="library-loading" data-tv-initial><TvStatus busy /></div>}
-      {!busy && !error && !count && <TvStatus empty={tr("library.empty")} />}
-      <div className="tv-library-rows" data-tv-region="library-items" data-tv-columns="1">
+      {!busy && !error && !count && !latest.length && !recent.length && <TvStatus empty={tr("library.empty")} />}
+      {error && <p role="alert" className="tv-lan-error">{tr(error)}</p>}
+      <div className={home ? "tv-shelf-track tv-library-root" : "tv-library-rows"}
+        data-tv-region="library-items" data-tv-columns={home ? count + 1 : 1}>
         {current.items.map((item, index) => (
           <button key={index} data-tv-focus={`library-row-${index}`} data-tv-initial={index === current.selected || undefined}
             aria-disabled={busy} onClick={() => open(index)}>
             {item.folder ? <ILayers size={20} /> : <IPlayF size={20} />}
-            <LibraryItemText item={item} />
-            {item.folder && <IChevR size={18} />}
+            {home && item.folder ? <span>{item.title || tr("library.untitled")}</span> : <LibraryItemText item={item} />}
+            {!home && item.folder && <IChevR size={18} />}
           </button>
         ))}
-        {error && <p role="alert" className="tv-lan-error">{tr(error)}</p>}
         {(error || current.more) && (
           <button data-tv-focus={error ? "library-retry" : "library-more"} data-tv-initial={!count || undefined}
             aria-disabled={busy} onClick={loadMore}>
@@ -221,16 +241,33 @@ function TvDirectory({ browser }: { browser: LibraryBrowser }) {
   );
 }
 
-export default function TvMediaLibraryPage({ onClose }: { onClose: () => void }) {
+export default function TvMediaLibraryPage({ onClose, onSwitch, onActiveChange, startAdding, onAddHandled }: {
+  onClose: () => void;
+  onSwitch?: () => void;
+  onActiveChange: (id: string) => void;
+  startAdding: boolean;
+  onAddHandled: () => void;
+}) {
   useLocale();
   const browser = useLibrary(onClose);
   const { current, playing, back, activeId, connections, editing } = browser;
+  const savedId = connections.find(server => server.id === activeId)?.savedId ?? "";
+  useLayoutEffect(() => { onActiveChange(savedId); }, [savedId, onActiveChange]);
+  const addPending = useRef(startAdding);
+  useLayoutEffect(() => {
+    if (!addPending.current) return;
+    onAddHandled();
+    if (browser.savedBusy || browser.busy) return;
+    addPending.current = false;
+    if (current) browser.addServer();
+  }, [browser, current, onAddHandled]);
   const title = current?.title || (current
     ? connections.find(server => server.id === activeId)?.name || tr("library.allServers")
     : editing ? tr("library.editServer") : connections.length ? tr("library.addServer") : tr("library.title"));
   useRemoteScope({
     id: "media-library", priority: 10,
     onKey(key) {
+      if (key === "menu" && !playing && onSwitch) { onSwitch(); return true; }
       if (key !== "back" || document.activeElement?.closest(".tv-sidebar")) return;
       if (editing && !current) browser.cancelAdd();
       else back();
@@ -241,6 +278,8 @@ export default function TvMediaLibraryPage({ onClose }: { onClose: () => void })
   return (
     <section className="tv-media-library">
       <header className="tv-page-heading"><h1>{title}</h1></header>
+        {onSwitch && <button data-tv-focus="library-switch" onClick={onSwitch}>{tr("common.switchSource")}</button>}
+
       {browser.savedError && <p role="alert" className="tv-lan-error">{tr("library.saveFailed")}</p>}
       {browser.savedBusy && <TvStatus busy />}
       {current ? <TvDirectory key={JSON.stringify([activeId, current.parent])} browser={browser} /> : <TvConnection browser={browser} />}

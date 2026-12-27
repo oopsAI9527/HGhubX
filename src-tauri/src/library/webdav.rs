@@ -188,6 +188,7 @@ fn parse(bytes: &[u8], folder: &Url, offset: u32) -> Checked<Page> {
         entries.insert(
             (!is_folder, name),
             Entry {
+                poster_id: None,
                 title,
                 target: Target { url, mime },
                 details: ItemDetails::default(),

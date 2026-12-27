@@ -114,6 +114,8 @@ struct Metadata {
     kind: String,
     #[serde(default, rename = "ratingKey")]
     rating_key: Value,
+    #[serde(default)]
+    thumb: Value,
     #[serde(rename = "Media")]
     media: Option<Vec<Media>>,
     #[serde(default)]
@@ -293,6 +295,46 @@ impl Server {
         Ok(url)
     }
 
+    pub(super) async fn search(&self, query: &str) -> Checked<(Vec<Entry>, bool)> {
+        let mut url = self.user_endpoint(false)?;
+        url.query_pairs_mut()
+            .append_pair("SearchTerm", query)
+            .append_pair("Recursive", "true")
+            .append_pair("IncludeItemTypes", "Movie,Series,Episode,Video,MusicVideo")
+            .append_pair("Fields", "MediaSources,Overview")
+            .append_pair("EnableImages", "false")
+            .append_pair("EnableUserData", "false");
+        let batch = self.batch(&url, 0).await?;
+        Ok((batch.rows.into_iter().flatten().collect(), batch.more))
+    }
+
+    pub(super) async fn latest(&self) -> Checked<Vec<Entry>> {
+        const LIMIT: usize = 20;
+        let mut url = self.user_endpoint(false)?;
+        url.query_pairs_mut()
+            .append_pair("Recursive", "true")
+            .append_pair("IncludeItemTypes", "Movie,Series")
+            .append_pair("SortBy", "DateCreated")
+            .append_pair("SortOrder", "Descending")
+            .append_pair("Limit", &LIMIT.to_string())
+            .append_pair("Fields", "MediaSources,Overview")
+            .append_pair("EnableImages", "false")
+            .append_pair("EnableUserData", "false");
+        let res: Items = self.json(url).await?;
+        let mut rows = Vec::new();
+        for item in res.items.into_iter().take(LIMIT) {
+            let kind = item.kind.as_str().unwrap_or_default();
+            if kind.eq_ignore_ascii_case("series") {
+                rows.push(self.folder(item)?);
+            } else if kind.eq_ignore_ascii_case("movie") && item.is_folder != Some(true) {
+                if let Some(row) = self.item(item)? {
+                    rows.push(row);
+                }
+            }
+        }
+        Ok(rows)
+    }
+
     async fn roots(&self, offset: u32) -> Checked<Page> {
         let mut rows = Vec::new();
         if self.kind == Kind::Plex {
@@ -308,6 +350,7 @@ impl Server {
                 let key = plex_id(&section.key)?;
                 let url = self.endpoint(&format!("library/sections/{key}/all"))?;
                 rows.push(Entry {
+                    poster_id: None,
                     title: self.title(&section.title)?,
                     target: Target { url, mime: None },
                     details: ItemDetails::default(),
@@ -333,6 +376,7 @@ impl Server {
             .append_pair("SortBy", "SortName")
             .append_pair("SortOrder", "Ascending");
         Ok(Entry {
+            poster_id: Some(item.id.clone()),
             title: self.title(&item.name)?,
             target: Target { url, mime: None },
             details: self.item_details(&item),
@@ -393,6 +437,7 @@ impl Server {
             .append_pair("Static", "true")
             .append_pair("MediaSourceId", &source_id);
         Ok(Some(Entry {
+            poster_id: Some(item.id.clone()),
             title: self.title(&item.name)?,
             details: self.item_details(&item),
             target: Target {
@@ -428,6 +473,12 @@ impl Server {
             _ => return Ok(None),
         };
         Ok(Some(Entry {
+            // 只用缩略图字段判断是否存在，不跟随服务端返回的路径。
+            poster_id: item
+                .thumb
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .and_then(|_| plex_id(&item.rating_key).ok()),
             title: self.title(&item.title)?,
             target,
             details: self.details(

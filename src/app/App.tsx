@@ -1,3 +1,4 @@
+import { useLibrarySource } from "../shared/model/librarySource";
 import { LiquidIndicator, Loader } from "../shared/ui/ios/effects";
 import { Button } from "../shared/ui/ios/controls";
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type AnimationEvent as ReactAnimationEvent, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -194,6 +195,7 @@ const isSelectableText = (target: EventTarget | null) => {
 };
 
 function useAvailableTabs(): readonly Tab[] {
+  const library = useLibrarySource();
   const { capabilities, activeSource } = useSourceState();
   const canHome = capabilities.home;
   const canSearch = capabilities.search;
@@ -204,13 +206,14 @@ function useAvailableTabs(): readonly Tab[] {
     || capabilities.posts
     || Boolean(activeSource?.catalog?.channels?.some((c) => (c.kind === "post" ? capabilities.posts : capabilities.catalog.categories)));
   return useMemo<readonly Tab[]>(() => {
+    if (library.id) return ["home", "search", "category", "library", "profile"];
     const tabs: Tab[] = [];
     if (canHome) tabs.push("home");
     if (canSearch) tabs.push("search");
     if (canCategory) tabs.push("category");
     tabs.push("library", "profile");
     return tabs;
-  }, [canHome, canSearch, canCategory]);
+  }, [canHome, canSearch, canCategory, library.id]);
 }
 
 type TabSwipeVisual = {
@@ -802,7 +805,10 @@ function StackPageContent({ page, onBack, wide, top, bottomInset, overlayOpen }:
   page: Page; onBack: () => void; wide: boolean; top: boolean; bottomInset: number; overlayOpen: boolean;
 }) {
   const { capabilities, accountFeatures } = useSourceState();
+  const tab = useNavigation().tab;
+  const libraryMode = !!useLibrarySource().id || tab === "library";
   const unsupported = <Empty icon={<IGrid size={26} />} title={tr("app.currentSourceDoesNotSupportThis")} action={tr("common.back")} onAction={onBack} />;
+  if (libraryMode && page.kind !== "settings") return null;
   if (page.kind === "feed") {
     return (
       <Feed videoIds={page.videoIds} startIndex={page.index} title={page.title} kind={page.feedKind || "video"}
@@ -1152,7 +1158,8 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
   const locale = useLocale();
   const { tab, setTab } = useNavigation();
   const { activeSource } = useSourceState();
-  const sourceScope = activeSource
+  const library = useLibrarySource();
+  const sourceScope = library.id ? "library:" + library.revision : activeSource
     ? `${activeSource.id}@${activeSource.version}@${activeSource.installedAt}`
     : "";
   const availableTabs = useAvailableTabs();
@@ -1459,7 +1466,7 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
   const inSwipeView = (key: Tab) => swiping && swipeVisual.visibleTabs.includes(key);
   const isExitingPane = (key: Tab) => !covered && !swiping && tabTransition?.exiting === key && tab !== key;
   const isWarmPane = (key: Tab) => !covered && tab !== key && !inSwipeView(key) && !isExitingPane(key) && effectiveWarmTabs.has(key);
-  const mounted = (key: Tab) => availableTabs.includes(key)
+  const mounted = (key: Tab) => (library.id ? key === "profile" : tab !== "library" || key === "library") && availableTabs.includes(key)
     && (visited.has(key) || (pageActive && tab === key) || inSwipeView(key) || isExitingPane(key));
   const paneClass = (key: Tab) => {
     const isActivePane = tab === key;
@@ -1494,10 +1501,13 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
   // DialogFrame's syncBackground() owns modal inertness so portals inside fullscreenElement never inherit ancestor inert.
   return (
     <LayerBox hidden={covered} inert={covered} ariaHidden={covered} revealOnUncover={tab !== "home"} tabTransitioning={Boolean(tabTransition)} className="absolute inset-0">
-      <div ref={paneRefs.home} data-tab-pane="home" data-visited={visited.has("home") ? "true" : undefined} data-tab-enter={paneEnterAttr("home")} data-tab-exit={paneExitAttr("home")} onAnimationEnd={(e) => handlePaneAnimationEnd("home", e)} className={paneClass("home")} inert={covered || (tab !== "home" && !isWarmPane("home"))} aria-hidden={!pageActive || tab !== "home"}>{mounted("home") && <HomeTabPane sourceScope={sourceScope} active={pageActive && tab === "home" && !swiping} bottomInset={bottomInset} locale={locale} onHome={defaultTab !== "home" ? goDefaultTab : undefined} />}</div>
-      <div ref={paneRefs.search} data-tab-pane="search" data-visited={visited.has("search") ? "true" : undefined} data-tab-enter={paneEnterAttr("search")} data-tab-exit={paneExitAttr("search")} onAnimationEnd={(e) => handlePaneAnimationEnd("search", e)} className={`${paneClass("search")} duo-page-safe-pad`} inert={covered || (tab !== "search" && !isWarmPane("search"))} aria-hidden={!pageActive || tab !== "search"}>{mounted("search") && <SearchTabPane sourceScope={sourceScope} active={pageActive && tab === "search" && !swiping} wide={wide} locale={locale} onHome={defaultTab !== "search" ? goDefaultTab : undefined} />}</div>
-      <div ref={paneRefs.category} data-tab-pane="category" data-visited={visited.has("category") ? "true" : undefined} data-tab-enter={paneEnterAttr("category")} data-tab-exit={paneExitAttr("category")} onAnimationEnd={(e) => handlePaneAnimationEnd("category", e)} className={`${paneClass("category")} duo-page-safe-pad`} inert={covered || (tab !== "category" && !isWarmPane("category"))} aria-hidden={!pageActive || tab !== "category"}>{mounted("category") && <CategoryTabPane sourceScope={sourceScope} active={pageActive && tab === "category" && !swiping} wide={wide} locale={locale} onHome={defaultTab !== "category" ? goDefaultTab : undefined} />}</div>
-      <div ref={paneRefs.library} data-tab-pane="library" data-visited={visited.has("library") ? "true" : undefined} data-tab-enter={paneEnterAttr("library")} data-tab-exit={paneExitAttr("library")} onAnimationEnd={(e) => handlePaneAnimationEnd("library", e)} className={`${paneClass("library")} duo-page-safe-pad`} inert={covered || (tab !== "library" && !isWarmPane("library"))} aria-hidden={!pageActive || tab !== "library"}>{mounted("library") && <LibraryTabPane active={pageActive && tab === "library" && !swiping} locale={locale} onHome={defaultTab !== "library" ? goDefaultTab : undefined} />}</div>
+      {library.id && <div className={tab === "profile" ? "hidden" : "absolute inset-0 bg-bg"} inert={covered || tab === "profile"}>
+        <LibraryTabPane key={library.revision} active={pageActive && tab !== "profile"} locale={locale} onHome={goDefaultTab} />
+      </div>}
+      <div ref={paneRefs.home} data-tab-pane="home" data-visited={visited.has("home") ? "true" : undefined} data-tab-enter={paneEnterAttr("home")} data-tab-exit={paneExitAttr("home")} onAnimationEnd={(e) => handlePaneAnimationEnd("home", e)} className={library.id ? "hidden" : paneClass("home")} inert={covered || (tab !== "home" && !isWarmPane("home"))} aria-hidden={!pageActive || tab !== "home"}>{mounted("home") && <HomeTabPane sourceScope={sourceScope} active={pageActive && tab === "home" && !swiping} bottomInset={bottomInset} locale={locale} onHome={defaultTab !== "home" ? goDefaultTab : undefined} />}</div>
+      <div ref={paneRefs.search} data-tab-pane="search" data-visited={visited.has("search") ? "true" : undefined} data-tab-enter={paneEnterAttr("search")} data-tab-exit={paneExitAttr("search")} onAnimationEnd={(e) => handlePaneAnimationEnd("search", e)} className={library.id ? "hidden" : `${paneClass("search")} duo-page-safe-pad`} inert={covered || (tab !== "search" && !isWarmPane("search"))} aria-hidden={!pageActive || tab !== "search"}>{mounted("search") && <SearchTabPane sourceScope={sourceScope} active={pageActive && tab === "search" && !swiping} wide={wide} locale={locale} onHome={defaultTab !== "search" ? goDefaultTab : undefined} />}</div>
+      <div ref={paneRefs.category} data-tab-pane="category" data-visited={visited.has("category") ? "true" : undefined} data-tab-enter={paneEnterAttr("category")} data-tab-exit={paneExitAttr("category")} onAnimationEnd={(e) => handlePaneAnimationEnd("category", e)} className={library.id ? "hidden" : `${paneClass("category")} duo-page-safe-pad`} inert={covered || (tab !== "category" && !isWarmPane("category"))} aria-hidden={!pageActive || tab !== "category"}>{mounted("category") && <CategoryTabPane sourceScope={sourceScope} active={pageActive && tab === "category" && !swiping} wide={wide} locale={locale} onHome={defaultTab !== "category" ? goDefaultTab : undefined} />}</div>
+      <div ref={paneRefs.library} data-tab-pane="library" data-visited={visited.has("library") ? "true" : undefined} data-tab-enter={paneEnterAttr("library")} data-tab-exit={paneExitAttr("library")} onAnimationEnd={(e) => handlePaneAnimationEnd("library", e)} className={library.id ? "hidden" : `${paneClass("library")} duo-page-safe-pad`} inert={covered || (tab !== "library" && !isWarmPane("library"))} aria-hidden={!pageActive || tab !== "library"}>{mounted("library") && <LibraryTabPane key={library.revision} active={pageActive && tab === "library" && !swiping} locale={locale} onHome={defaultTab !== "library" ? goDefaultTab : undefined} />}</div>
       <div ref={paneRefs.profile} data-tab-pane="profile" data-visited={visited.has("profile") ? "true" : undefined} data-tab-enter={paneEnterAttr("profile")} data-tab-exit={paneExitAttr("profile")} onAnimationEnd={(e) => handlePaneAnimationEnd("profile", e)} className={`${paneClass("profile")} duo-page-safe-pad`} inert={covered || (tab !== "profile" && !isWarmPane("profile"))} aria-hidden={!pageActive || tab !== "profile"}>{mounted("profile") && <ProfileTabPane sourceScope={sourceScope} active={pageActive && tab === "profile" && !swiping} wide={wide} locale={locale} onHome={defaultTab !== "profile" ? goDefaultTab : undefined} />}</div>
     </LayerBox>
   );
@@ -1686,9 +1696,10 @@ const AppBody = memo(function AppBody({ sourceOverlayOpen, onOpenSourceSwitcher 
     ? `${activeSource.id}@${activeSource.version}@${activeSource.installedAt}` : null;
   useWarmRootTabs(pageActive && sourceStateStatus !== "loading", availableTabs);
   useWarmSettings(!!profileScope && pageActive);
-  const showDemoBanner = isDemoOfflineSource(activeSource) && !fs && !clean && !locked;
+  const libraryMode = !!useLibrarySource().id || tab === "library";
+  const showDemoBanner = !libraryMode && isDemoOfflineSource(activeSource) && !fs && !clean && !locked;
   const showMobileSourceStrip =
-    !capabilities.home && !capabilities.search && !fs && !clean && !locked && stack.length === 0
+    !libraryMode && !capabilities.home && !capabilities.search && !fs && !clean && !locked && stack.length === 0
     && sourceStateStatus === "ready" && Boolean(activeSource);
 
   return (
@@ -1733,7 +1744,7 @@ const DesktopPortraitDockGuard = memo(function DesktopPortraitDockGuard() {
   const { tab, stack } = useNavigation();
   const { capabilities } = useSourceState();
   const topStackKind = stack[stack.length - 1]?.kind;
-  const isPlaybackPage = (stack.length === 0 && tab === "home" && capabilities.home) || topStackKind === "feed";
+  const isPlaybackPage = (!useLibrarySource().id && stack.length === 0 && tab === "home" && capabilities.home) || topStackKind === "feed";
 
   useEffect(() => {
     if (!isDesktopPortraitDockSupported()) return;
@@ -1757,7 +1768,7 @@ const DesktopMiniPipGuard = memo(function DesktopMiniPipGuard({ sourceOverlayOpe
   const { capabilities } = useSourceState();
   const { loginOpen } = useLoginModal();
   const topStackKind = stack[stack.length - 1]?.kind;
-  const isPlaybackPage = (stack.length === 0 && tab === "home" && capabilities.home) || topStackKind === "feed" || topStackKind === "post";
+  const isPlaybackPage = (!useLibrarySource().id && stack.length === 0 && tab === "home" && capabilities.home) || topStackKind === "feed" || topStackKind === "post";
 
   useEffect(() => {
     if (!isDesktopMiniPipSupported()) return;
@@ -1861,7 +1872,7 @@ const ShellInner = memo(function ShellInner({ collapsed, theater, portraitDocked
   const { loginOpen, setLoginOpen } = useLoginModal();
   const { activeSource, capabilities } = useSourceState();
   const availableTabs = useAvailableTabs();
-  const canCategory = capabilities.catalog.categories || capabilities.catalog.tags || capabilities.catalog.rankings || capabilities.catalog.authors || capabilities.posts || Boolean(activeSource?.catalog?.channels?.some((c) => (c.kind === "post" ? capabilities.posts : capabilities.catalog.categories)));
+  const libraryMode = !!useLibrarySource().id || activeBucket === "library";
   const topStackKind = stack[stack.length - 1]?.kind;
   const mainRef = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(true);
@@ -1900,11 +1911,11 @@ const ShellInner = memo(function ShellInner({ collapsed, theater, portraitDocked
       if (["1", "2", "3", "4", "5"].includes(e.key) && !e.repeat) {
         if (stack.length > 0 && topStackKind === "feed") return;
         const targets: (() => void)[] = [];
-        if (capabilities.home) targets.push(() => setTab("home"));
-        if (canCategory) targets.push(() => setTab("category"));
+        if (availableTabs.includes("home")) targets.push(() => setTab("home"));
+        if (availableTabs.includes("category")) targets.push(() => setTab("category"));
         targets.push(() => setTab("library"));
         targets.push(() => setTab("profile"));
-        if (capabilities.catalog.rankings) {
+        if (!libraryMode && capabilities.catalog.rankings) {
           targets.push(() => { if (railBucket !== "ranks" || stack.length > 1) openRootPage({ kind: "ranks" }); });
         } else {
           targets.push(() => { if (railBucket !== "settings" || stack.length > 1) openRootPage({ kind: "settings" }); });
@@ -1918,11 +1929,11 @@ const ShellInner = memo(function ShellInner({ collapsed, theater, portraitDocked
     };
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
-  }, [stack, railBucket, topStackKind, pop, setTab, openRootPage, loginOpen, setLoginOpen, sourceOverlayOpen, fs, setFs, theater, setTheater, availableTabs, capabilities.home, capabilities.catalog.rankings, canCategory]);
+  }, [stack, railBucket, topStackKind, pop, setTab, openRootPage, loginOpen, setLoginOpen, sourceOverlayOpen, fs, setFs, theater, setTheater, availableTabs, capabilities.catalog.rankings, libraryMode]);
 
   const pageActive = stack.length === 0 && !loginOpen && !sourceOverlayOpen;
   useWarmRootTabs(pageActive, availableTabs);
-  const showDemoBanner = isDemoOfflineSource(activeSource) && !fs && !clean && !locked;
+  const showDemoBanner = !libraryMode && isDemoOfflineSource(activeSource) && !fs && !clean && !locked;
   const overlayOpen = loginOpen || sourceOverlayOpen;
 
   return (
@@ -2322,7 +2333,12 @@ const TabEffectsBridge = memo(function TabEffectsBridge({
 }) {
   const { tab, railBucket, setTab, stack } = useNavigation();
   tabRef.current = tab;
+  const library = useLibrarySource();
   const topStackKind = stack[stack.length - 1]?.kind;
+  // 普通源各标签保留独立页面栈；媒体库只复用标签，不复用旧源详情。
+  useLayoutEffect(() => {
+    if ((library.id || tab === "library") && stack.some(page => page.kind !== "settings")) setTab(tab, "root");
+  }, [library.id, stack, tab, setTab]);
   const hasBackConsumer = useHasBackConsumer();
   const canConsumeBack = hasBackConsumer || rootOverlayOpen || incomingHandoffActive || fs || loginOpen || stack.length > 0 || railBucket !== null || tab !== defaultTab;
 
@@ -2449,6 +2465,8 @@ const App = memo(function App() {
   const availableTabs = useAvailableTabs();
   const defaultTab = availableTabs[0] ?? "profile";
   const tabRef = useRef<Tab>(defaultTab);
+  const currentTab = useNavigation().tab;
+  const libraryMode = !!useLibrarySource().id || currentTab === "library";
   const sourceSwitchAvailable = sourceStateStatus === "ready";
   const quickOverlay = useQuickOverlay();
   const siteAccessOverlay = useSiteAccessOverlay();
@@ -2466,7 +2484,7 @@ const App = memo(function App() {
   const [pendingHandoffNav, setPendingHandoffNav] = useState<LanHandoffEvent | null>(null);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const sourceSwitcherOpen = sourceSwitchAvailable && quickOverlay === "source";
-  const linePickerOpen = capabilities.lines && quickOverlay === "line";
+  const linePickerOpen = !libraryMode && capabilities.lines && quickOverlay === "line";
   const proxySettingsOpen = quickOverlay === "proxy";
   const siteAccessSourceId = siteAccessOverlay.sourceId ?? activeSource?.id ?? null;
   const siteAccessOpen = quickOverlay === "siteAccess" && Boolean(siteAccessSourceId);
@@ -2520,13 +2538,13 @@ const App = memo(function App() {
 
   useEffect(() => {
     if (
-      (quickOverlay === "line" && !capabilities.lines)
+      (quickOverlay === "line" && (libraryMode || !capabilities.lines))
       || (quickOverlay === "source" && !sourceSwitchAvailable)
       || (quickOverlay === "siteAccess" && !siteAccessSourceId)
     ) {
       closeQuickOverlay();
     }
-  }, [quickOverlay, capabilities.lines, sourceSwitchAvailable, siteAccessSourceId]);
+  }, [quickOverlay, libraryMode, capabilities.lines, sourceSwitchAvailable, siteAccessSourceId]);
 
   useEffect(() => {
     if (quickOverlay !== null && sourceManagerOpen) setSourceManagerOpen(false);
@@ -2734,12 +2752,12 @@ const App = memo(function App() {
   useEffect(() => initMobileHaptics(), []);
 
   useEffect(() => {
-    if (!import.meta.env.DEV || sourceStateStatus !== "ready" || !activeSource?.capabilities.home) return;
+    if (libraryMode || !import.meta.env.DEV || sourceStateStatus !== "ready" || !activeSource?.capabilities.home) return;
     const t = window.setTimeout(() => {
       selfTest().then((r) => { invoke("debug_log", { msg: r }).catch(() => {}); }).catch(() => {});
     }, 2500);
     return () => window.clearTimeout(t);
-  }, [sourceStateStatus, activeSource]);
+  }, [libraryMode, sourceStateStatus, activeSource]);
 
   return (
     <>
@@ -2761,7 +2779,7 @@ const App = memo(function App() {
           <SourceManager open={sourceManagerOpen} onClose={handleCloseSourceManager} />
         </Suspense>
       )}
-      {capabilities.lines && (linePickerVisited || linePickerOpen) && (
+      {!libraryMode && capabilities.lines && (linePickerVisited || linePickerOpen) && (
         <Suspense fallback={linePickerOpen ? <OverlayLoading label={tr("common.switchLine")} /> : null}>
           <LinePicker open={linePickerOpen} onClose={closeQuickOverlay} />
         </Suspense>
@@ -2786,10 +2804,10 @@ const App = memo(function App() {
         <DesktopShortcutsHost
           open={shortcutsOpen}
           onClose={handleCloseShortcuts}
-          canPlay={Boolean(capabilities.playback.hls || capabilities.playback.mp4 || capabilities.playback.flv)}
-          canSearch={capabilities.search}
-          canComments={capabilities.detail.comments}
-          canEpisodes={capabilities.detail.episodes}
+          canPlay={!libraryMode && Boolean(capabilities.playback.hls || capabilities.playback.mp4 || capabilities.playback.flv)}
+          canSearch={availableTabs.includes("search")}
+          canComments={!libraryMode && capabilities.detail.comments}
+          canEpisodes={!libraryMode && capabilities.detail.episodes}
         />
       )}
       <TabEffectsBridge
@@ -2800,7 +2818,7 @@ const App = memo(function App() {
         rootOverlayOpen={rootOverlayOpen}
         incomingHandoffActive={Boolean(incomingHandoff)}
         fs={fs}
-        canHome={capabilities.home}
+        canHome={!libraryMode && capabilities.home}
       />
       <LanBackgroundSyncBridge onIncomingHandoff={setIncomingHandoff} />
       {lanOpen && (
