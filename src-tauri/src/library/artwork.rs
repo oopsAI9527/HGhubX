@@ -80,6 +80,10 @@ async fn image(server: &Server, path: &str) -> Checked<Option<String>> {
     if response.status() != StatusCode::OK {
         return Err(());
     }
+    poster_data(response).await
+}
+
+pub(super) async fn poster_data(response: reqwest::Response) -> Checked<Option<String>> {
     let mime = response
         .headers()
         .get(header::CONTENT_TYPE)

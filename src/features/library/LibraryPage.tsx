@@ -96,7 +96,7 @@ function RecentShelf({ browser }: { browser: LibraryBrowser }) {
     <h2 className="ios-channel-heading-title mb-3">{browser.recent.some(item => item.resume > 0) ? tr("feed.continueWatching") : tr("library.recent")}</h2>
     <HorizontalShelf label={tr("library.recent")} active itemCount={browser.recent.length}>
       {browser.recent.map(item => <div key={item.id} className="ios-row-card relative">
-        <LibraryCard item={item} progress={item.resume ? fmtTime(item.resume) : tr("common.play")} ratio={item.duration ? item.resume / item.duration : undefined}
+        <LibraryCard item={item} busy={browser.busy} progress={item.resume ? fmtTime(item.resume) : tr("common.play")} ratio={item.duration ? item.resume / item.duration : undefined}
           onClick={() => void browser.openRecent(item)} />
         {!item.remote && <Button className="absolute right-1 top-1 z-10 grid size-10 place-items-center bg-black/50 text-white" aria-label={tr("common.delete")}
           onClick={() => void browser.removeRecent(item)}><ITrash size={15} /></Button>}
@@ -189,7 +189,7 @@ export default function LibraryPage({ active }: { active: boolean }) {
                 <Button className="min-h-11 text-primary" onClick={browser.retryFavorites}>{tr("library.listFailed")} {tr("common.retry")}</Button>
                 : !browser.favorites.items.length ? <p className="text-mut">{tr("account.noFavoritesYet")}</p> :
                 <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">{browser.favorites.items.map(item =>
-                  <LibraryCard key={item.id} item={item} onClick={() => browser.openLatest(item)} />)}</div>}
+                  <LibraryCard key={item.id} item={item} busy={busy} onClick={() => browser.openLatest(item)} />)}</div>}
               {browser.favorites?.more && <p className="text-sm text-mut">{tr("library.firstFavorites")}</p>}
             </section>}
             <Button className="min-h-11 text-primary" onClick={() => setTab("library", "root")}>{tr("library.saved")}</Button>

@@ -125,7 +125,7 @@ fn auth(config: LibraryConfig, device: &str) -> Checked<(HeaderMap, Option<Strin
     Ok((headers, user, secret))
 }
 
-async fn pinned_client(url: &Url) -> Checked<Client> {
+pub(super) async fn pinned_client(url: &Url) -> Checked<Client> {
     let pin = Pin {
         host: url.host_str().ok_or(())?.to_owned(),
         addresses: network_policy::resolve_target(url, true)

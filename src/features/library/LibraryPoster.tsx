@@ -6,7 +6,7 @@ import type { LibraryItem } from "./useLibrary";
 
 export { clearLibraryArtwork } from "./imageCache";
 
-type PosterProps = { item: LibraryItem; wide?: boolean; className?: string };
+type PosterProps = { item: LibraryItem; wide?: boolean; fallback?: string; className?: string };
 
 export function LibraryPoster(props: PosterProps) {
   const epoch = useSyncExternalStore(subscribeArtwork, artworkGeneration);
@@ -16,7 +16,7 @@ export function LibraryPoster(props: PosterProps) {
 
 const RETRY_MS = [800, 2400];
 
-function Poster({ item, wide = false, className = "", epoch }: PosterProps & { epoch: number }) {
+function Poster({ item, fallback, wide = false, className = "", epoch }: PosterProps & { epoch: number }) {
   const box = useRef<HTMLSpanElement>(null);
   const covered = useContext(PageCoveredContext);
   const [visible, setVisible] = useState(false);
@@ -60,6 +60,7 @@ function Poster({ item, wide = false, className = "", epoch }: PosterProps & { e
     return () => { live = false; window.clearTimeout(timer); };
   }, [id, wide, poster, epoch, covered, visible, failures, image]);
 
+  const [broken, setBroken] = useState<string>();
   const Icon = item.folder ? ILayers : IFilm;
   const title = item.title.trim();
   return <span ref={box} aria-hidden="true" className={"grid place-items-center overflow-hidden bg-linear-to-br from-primary/20 via-s2 to-s1 text-mut " + className}>
@@ -68,7 +69,9 @@ function Poster({ item, wide = false, className = "", epoch }: PosterProps & { e
       setImage(undefined);
       setVisible(false);
       setFailures(n => n + 1);
-    }} /> : title ? (
+    }} /> : fallback && fallback !== broken ? (
+      <img alt="" src={fallback} className={wide ? "size-full object-contain" : "size-full object-cover"} onError={() => setBroken(fallback)} />
+    ) : title ? (
       <span className="line-clamp-3 min-w-0 max-w-full px-2 text-center text-sm font-semibold leading-snug whitespace-normal wrap-anywhere text-fg">
         {title}
       </span>

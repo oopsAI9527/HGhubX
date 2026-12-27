@@ -2,6 +2,9 @@
 pub(crate) mod artwork;
 mod catalog;
 pub(crate) mod details;
+pub(crate) mod metadata;
+mod nfo;
+mod tmdb;
 pub(crate) mod progress;
 pub(crate) mod saved;
 mod stream;
@@ -106,6 +109,8 @@ struct Entry {
 }
 
 struct Session {
+    tmdb: Option<Arc<String>>,
+    tmdb_revision: u64,
     saved_id: Option<String>,
     titles: HashMap<String, String>,
     posters: HashMap<String, String>,
@@ -150,7 +155,7 @@ impl Session {
             poster_id,
             title,
             target,
-            details,
+            mut details,
         } in rows
         {
             let folder = target.mime.is_none();
@@ -179,6 +184,9 @@ impl Session {
                 id
             };
             if !folder {
+                if self.server.kind == Kind::WebDav {
+                    details.kind = Some("webdav");
+                }
                 self.titles.insert(id.clone(), title.clone());
             }
             self.tags.insert(id.clone(), details.tags.clone());
@@ -216,6 +224,8 @@ async fn prepare(config: LibraryConfig, device: Option<String>) -> Result<Sessio
     // 连通不等于鉴权成功。先解析根目录；首次打开直接交付本次结果。
     let page = server.list(None, 0, None).await.map_err(|_| failed())?;
     let mut connection = Session {
+        tmdb: None,
+        tmdb_revision: 0,
         saved_id: None,
         titles: HashMap::new(),
         posters: HashMap::new(),

@@ -20,6 +20,8 @@ pub(crate) struct LibraryDetail {
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     original_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tmdb_id: Option<u32>,
     favorite: Option<bool>,
     #[serde(flatten)]
     details: ItemDetails,
@@ -243,7 +245,24 @@ fn parse(server: &Server, target: &Target, item: &Value) -> Checked<LibraryDetai
     } else {
         text(server, field("SeriesName", "grandparentTitle"))
     };
+    // 季和单集的 ProviderIds 指向季或集，不是检索所需的剧集编号。
+    let tmdb_id = matches!(kind.as_str(), "movie" | "series" | "show")
+        .then(|| {
+            if plex {
+                rows(&item["Guid"])
+                    .find_map(|g| g["id"].as_str()?.strip_prefix("tmdb://")?.parse().ok())
+            } else {
+                item["ProviderIds"]
+                    .as_object()?
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("tmdb"))
+                    .and_then(|(_, value)| integer(value))
+            }
+        })
+        .flatten()
+        .filter(|n| *n > 0);
     Ok(LibraryDetail {
+        tmdb_id,
         title: text(server, field("Name", "title")).ok_or(())?,
         favorite: item["UserData"]["IsFavorite"].as_bool(),
         original_title: text(server, field("OriginalTitle", "originalTitle")),
@@ -331,7 +350,8 @@ impl Grant {
 async fn load(server: &Server, target: &Target, remote: &str) -> Checked<LibraryDetail> {
     let _slot = DETAILS.acquire().await.map_err(|_| ())?;
     if server.kind == Kind::Plex {
-        let url = server.endpoint(&format!("library/metadata/{remote}"))?;
+        let mut url = server.endpoint(&format!("library/metadata/{remote}"))?;
+        url.query_pairs_mut().append_pair("includeGuids", "1");
         let body: Value = server.json(url).await?;
         let [item] = body["MediaContainer"]["Metadata"]
             .as_array()
@@ -358,7 +378,7 @@ async fn load(server: &Server, target: &Target, remote: &str) -> Checked<Library
     url.query_pairs_mut()
         .append_pair(
             "Fields",
-            "Overview,Genres,People,MediaSources,MediaStreams,OriginalTitle",
+            "Overview,Genres,People,MediaSources,MediaStreams,OriginalTitle,ProviderIds",
         )
         .append_pair("EnableUserData", "true");
     let item: Value = server.json(url).await?;

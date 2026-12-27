@@ -202,7 +202,7 @@ fn parse(bytes: &[u8], folder: &Url, offset: u32) -> Checked<Page> {
     Ok(Page::local(entries.into_values().collect(), offset))
 }
 
-fn segments(url: &Url) -> Checked<Vec<String>> {
+pub(super) fn segments(url: &Url) -> Checked<Vec<String>> {
     let mut result = Vec::new();
     for segment in url.path().trim_end_matches('/').split('/').skip(1) {
         let name = percent_decode_str(segment).decode_utf8().map_err(|_| ())?;

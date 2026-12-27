@@ -1504,7 +1504,7 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
   // DialogFrame's syncBackground() owns modal inertness so portals inside fullscreenElement never inherit ancestor inert.
   return (
     <LayerBox hidden={covered} inert={covered} ariaHidden={covered} revealOnUncover={tab !== "home"} tabTransitioning={Boolean(tabTransition)} className="absolute inset-0">
-      {library.id && <div className="absolute inset-0 bg-bg" inert={covered}>
+      {library.id && <div className="ios-tab-active duo-page-safe-pad absolute inset-0 bg-bg" inert={covered}>
         <LibraryTabPane key={library.revision} active={pageActive} locale={locale} onHome={goDefaultTab} />
       </div>}
       <div ref={paneRefs.home} data-tab-pane="home" data-visited={visited.has("home") ? "true" : undefined} data-tab-enter={paneEnterAttr("home")} data-tab-exit={paneExitAttr("home")} onAnimationEnd={(e) => handlePaneAnimationEnd("home", e)} className={library.id ? "hidden" : paneClass("home")} inert={covered || (tab !== "home" && !isWarmPane("home"))} aria-hidden={!pageActive || tab !== "home"}>{mounted("home") && <HomeTabPane sourceScope={sourceScope} active={pageActive && tab === "home" && !swiping} bottomInset={bottomInset} locale={locale} onHome={defaultTab !== "home" ? goDefaultTab : undefined} />}</div>

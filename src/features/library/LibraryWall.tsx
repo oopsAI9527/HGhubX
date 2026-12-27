@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { combine, useSources } from "./metadata";
 import { episode, LibraryDetail } from "./LibraryDetail";
 import { tr } from "../../shared/i18n";
 import { IFilm, ILayers, ISpark, IStar, IFlame } from "../../shared/ui/icons";
@@ -17,20 +18,21 @@ import type { LibraryBrowser, LibraryItem } from "./useLibrary";
 
 const grid = "grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7";
 const icons = [IFilm, ILayers, IFlame, ISpark, IStar];
-export function LibraryCard({ item, onClick, progress, ratio }: {
-  item: LibraryItem; onClick: () => void; progress?: string; ratio?: number;
+export function LibraryCard({ item, onClick, progress, ratio, busy }: {
+  item: LibraryItem; onClick: () => void; progress?: string; ratio?: number; busy?: boolean;
 }) {
   const [details, setDetails] = useState(false);
-  const title = item.title || tr("library.untitled");
+  const info = combine(item, undefined, useSources(item.id));
+  const title = info.title || tr("library.untitled");
   const close = () => setDetails(false);
-  const inspect = !!item.poster && (!!item.kind || !item.folder);
-  const direct = progress != null || item.episode != null || item.kind === "season";
+  const inspect = !item.folder || item.kind === "series" || item.kind === "season";
+  const direct = progress != null || item.episode != null || item.kind === "episode" || item.kind === "season";
   return <>
-    <MediaCard title={title} cover="" artwork={<LibraryPoster item={item} className="size-full" />}
-      score={item.score} episode={episode(item) || progress} watchRatio={ratio ?? (item.duration && item.resume ? item.resume / item.duration : undefined)}
-      subtitle={item.series || item.year?.toString()} onOpen={inspect && !direct ? () => setDetails(true) : onClick}
+    <MediaCard title={title} cover="" artwork={<LibraryPoster item={item} fallback={info.fallback} className="size-full" />}
+      score={info.score} episode={episode(info)} progress={progress} watchRatio={ratio ?? (item.duration && item.resume ? item.resume / item.duration : undefined)}
+      subtitle={info.series || info.year?.toString()} onOpen={inspect && !direct ? () => setDetails(true) : onClick}
       onLongPress={inspect ? () => setDetails(true) : undefined} />
-    {details && <LibraryDetail item={item} close={close} open={onClick} />}
+    {details && <LibraryDetail key={item.id} item={item} busy={busy} close={close} open={onClick} />}
   </>;
 }
 
@@ -58,7 +60,7 @@ function FolderShelf({ browser, folder, index }: { browser: LibraryBrowser; fold
       : !items.length ? <p className="text-sm text-mut">{tr("library.empty")}</p> :
         <HorizontalShelf label={folder.title} active itemCount={items.length}>
           {items.map(item => <div className="ios-row-card" key={item.id}>
-            <LibraryCard item={item} onClick={() => void browser.openPreview(folder, item)} />
+            <LibraryCard item={item} busy={browser.busy} onClick={() => void browser.openPreview(folder, item)} />
           </div>)}
         </HorizontalShelf>}
   </section>;
@@ -80,7 +82,7 @@ export function LibraryOverview({ browser: b, home, children }: {
   }));
   const showLatest = home || !folders.length || slides.length < MIN_HERO_SLIDES;
   return <div className="min-w-0">
-    {hero && <LibraryDetail key={hero.id} item={hero} close={() => setHero(undefined)} open={() => b.openLatest(hero)} />}
+    {hero && <LibraryDetail key={hero.id} item={hero} busy={b.busy} close={() => setHero(undefined)} open={() => b.openLatest(hero)} />}
     <PosterCarousel slides={slides} loading={b.latestStatus === "loading"} />
     {!home && links.length > 0 && <CollectionLinks className="ios-category-links mb-5" data-count={links.length + Number(links.length < folders.length)}>
       {links.map(({ item, index }, i) => {
@@ -93,11 +95,11 @@ export function LibraryOverview({ browser: b, home, children }: {
     {b.latestStatus === "failed" && <Button className="min-h-11 text-primary" onClick={b.retryDiscovery}>{tr("library.listFailed")} {tr("common.retry")}</Button>}
     {showLatest && b.latest.length > 0 && <section className="mb-6">
       <h2 className="ios-channel-heading-title mb-3">{tr("library.latest")}</h2>
-      <div className={grid}>{b.latest.map(item => <LibraryCard key={item.id} item={item} onClick={() => b.openLatest(item)} />)}</div>
+      <div className={grid}>{b.latest.map(item => <LibraryCard key={item.id} item={item} busy={b.busy} onClick={() => b.openLatest(item)} />)}</div>
     </section>}
     {(!home || (!b.latest.length && b.latestStatus !== "loading")) && folders.map(({ item, index }) => <FolderShelf key={item.id} folder={item} index={index} browser={b} />)}
     {files.length > 0 && <div className={grid} aria-label={tr("library.browse")} role="region">
-      {files.map(({ item, index }) => <LibraryCard key={item.id} item={item} onClick={() => void b.open(index)} />)}
+      {files.map(({ item, index }) => <LibraryCard key={item.id} item={item} busy={b.busy} onClick={() => void b.open(index)} />)}
     </div>}
     {b.busy && !rows.length && <Loader label={tr("common.loading")} />}
     {!rows.length && !b.busy && !b.error && !b.latest.length && b.latestStatus === "ready" && <Empty icon={<IFilm />} title={tr("library.empty")} />}
@@ -124,7 +126,7 @@ export function LibraryWall({ browser: b, search }: { browser: LibraryBrowser; s
       <Button className="min-h-11 text-sm text-mut aria-pressed:text-primary" aria-pressed={sort} onClick={() => setSort(!sort)}>{tr("library.sortTitle")}</Button>
     </div>
     <div className={grid}>
-      {rows.map(({ item, index }) => <LibraryCard key={item.id} item={item}
+      {rows.map(({ item, index }) => <LibraryCard key={item.id} item={item} busy={b.busy}
         onClick={() => remote ? b.openLatest(item) : void b.open(index)} />)}
     </div>
     {loading && <Loader label={tr("common.loading")} />}

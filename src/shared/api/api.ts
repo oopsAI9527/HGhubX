@@ -1,3 +1,4 @@
+import type { MetadataReply, MetadataRequest } from "./libraryMetadata";
 import { invoke, type Channel } from "@tauri-apps/api/core";
 import { tracePlayback } from "../diagnostics/playbackDiagnostics";
 import type {
@@ -285,6 +286,9 @@ const accountIdentityArgs = (identity?: AccountIdentity) => {
 };
 
 export const api = {
+  // 独立媒体库不参与普通源切线、重试和认证。
+  libraryMetadata: (id: string, request: MetadataRequest) =>
+    invoke<MetadataReply>("library_metadata", { id, request }),
   boot: () =>
     call<{
       user: User | null;
