@@ -63,6 +63,10 @@ struct Item {
     #[serde(default)]
     production_year: Value,
     #[serde(default)]
+    community_rating: Value,
+    #[serde(default)]
+    genres: Value,
+    #[serde(default)]
     premiere_date: Value,
     #[serde(default)]
     overview: Value,
@@ -185,7 +189,9 @@ impl Server {
         let decoded = percent_decode_str(&text).decode_utf8_lossy();
         if text == "…"
             || decoded.contains("//")
-            || decoded.split_once('?').is_some_and(|(_, q)| q.contains('='))
+            || decoded
+                .split_once('?')
+                .is_some_and(|(_, q)| q.contains('='))
             || decoded.chars().any(char::is_control)
             || crate::logging::sanitize_diagnostic_text(&decoded) != decoded.as_ref()
         {
@@ -218,6 +224,7 @@ impl Server {
                 .and_then(|s| self.metadata_text(&s.replace(['\r', '\n', '\t'], " "))),
             season,
             episode,
+            ..ItemDetails::default()
         }
     }
 
@@ -227,14 +234,26 @@ impl Server {
             && item.is_folder != Some(true)
             && (optional_number(&item.index_number).is_some()
                 || optional_number(&item.parent_index_number).is_some());
-        self.details(
+        let mut details = self.details(
             if inferred_episode { "Episode" } else { kind },
             &item.production_year,
             &item.premiere_date,
             &item.overview,
             &item.index_number,
             &item.parent_index_number,
-        )
+        );
+        details.score = item
+            .community_rating
+            .as_f64()
+            .filter(|n| *n > 0.0 && *n <= 10.0);
+        if let Some(genres) = item.genres.as_array() {
+            details.genres = genres
+                .iter()
+                .take(3)
+                .filter_map(|v| self.metadata_text(v.as_str()?))
+                .collect();
+        }
+        details
     }
 
     pub async fn list(
@@ -301,7 +320,7 @@ impl Server {
             .append_pair("SearchTerm", query)
             .append_pair("Recursive", "true")
             .append_pair("IncludeItemTypes", "Movie,Series,Episode,Video,MusicVideo")
-            .append_pair("Fields", "MediaSources,Overview")
+            .append_pair("Fields", "MediaSources,Overview,Genres")
             .append_pair("EnableImages", "false")
             .append_pair("EnableUserData", "false");
         let batch = self.batch(&url, 0).await?;
@@ -317,7 +336,7 @@ impl Server {
             .append_pair("SortBy", "DateCreated")
             .append_pair("SortOrder", "Descending")
             .append_pair("Limit", &LIMIT.to_string())
-            .append_pair("Fields", "MediaSources,Overview")
+            .append_pair("Fields", "MediaSources,Overview,Genres")
             .append_pair("EnableImages", "false")
             .append_pair("EnableUserData", "false");
         let res: Items = self.json(url).await?;
@@ -370,7 +389,7 @@ impl Server {
         url.query_pairs_mut()
             .append_pair("ParentId", identifier(&item.id)?)
             .append_pair("Recursive", "false")
-            .append_pair("Fields", "MediaSources,Overview")
+            .append_pair("Fields", "MediaSources,Overview,Genres")
             .append_pair("EnableImages", "false")
             .append_pair("EnableUserData", "false")
             .append_pair("SortBy", "SortName")
@@ -455,17 +474,12 @@ impl Server {
                 Target { url, mime: None }
             }
             "movie" | "episode" | "clip" | "video" => {
-                let Some(target) = item
-                    .media
-                    .iter()
-                    .flatten()
-                    .find_map(|media| {
-                        media.parts.iter().flatten().find_map(|part| {
-                            let container = part.container.as_deref().or(media.container.as_deref());
-                            self.part(part.key.as_deref()?, container)
-                        })
+                let Some(target) = item.media.iter().flatten().find_map(|media| {
+                    media.parts.iter().flatten().find_map(|part| {
+                        let container = part.container.as_deref().or(media.container.as_deref());
+                        self.part(part.key.as_deref()?, container)
                     })
-                else {
+                }) else {
                     return Ok(None);
                 };
                 target

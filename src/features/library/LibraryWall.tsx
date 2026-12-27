@@ -1,50 +1,99 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { tr } from "../../shared/i18n";
-import { IFilm, IPlayF } from "../../shared/ui/icons";
-import { Button, Input } from "../../shared/ui/ios/controls";
+import { IFilm, ILayers, ISpark, IStar, IFlame } from "../../shared/ui/icons";
+import { Button } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
-import { Empty } from "../../shared/ui/ui";
+import { Empty, ShelfSkeleton } from "../../shared/ui/ui";
+import { CollectionLink, CollectionLinks } from "../../shared/ui/CollectionLink";
+import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
+import { ChannelHeading } from "../../shared/ui/ChannelHeading";
+import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
+import { MediaCard } from "../../shared/ui/cards";
+import { PosterCarousel } from "../category/CategoryHeroCarousel";
+import { MAX_HERO_SLIDES, MIN_HERO_SLIDES } from "../category/categoryOverview";
 import { LibraryPoster } from "./LibraryPoster";
-import { LibraryItemText } from "./LibraryItemText";
 import type { LibraryBrowser, LibraryItem } from "./useLibrary";
 
 const grid = "grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7";
-function Tile({ item, wide, onClick, busy }: {
-  item: LibraryItem; wide?: boolean; onClick: () => void; busy: boolean;
+const icons = [IFilm, ILayers, IFlame, ISpark, IStar];
+function episode(item: LibraryItem) {
+  return [item.season != null && tr("library.season", item.season), item.episode != null && tr("library.episode", item.episode)].filter(Boolean).join(" · ");
+}
+export function LibraryCard({ item, onClick, progress, ratio }: {
+  item: LibraryItem; onClick: () => void; progress?: string; ratio?: number;
 }) {
-  return <Button disabled={busy} onClick={onClick} className="relative grid min-w-0 content-start gap-2 overflow-hidden text-left text-sm text-on pressable">
-    <LibraryPoster item={item} wide={wide} className={wide ? "aspect-video w-full rounded-2xl" : "aspect-[2/3] w-full rounded-xl"} />
-    {wide ? <span className="absolute inset-x-0 bottom-0 truncate rounded-b-2xl bg-linear-to-t from-black/90 to-transparent px-3 pt-7 pb-3 font-semibold text-white">{item.title}</span>
-      : <LibraryItemText item={{ ...item, overview: undefined }} />}
-  </Button>;
+  return <MediaCard title={item.title || tr("library.untitled")} cover="" artwork={<LibraryPoster item={item} className="size-full" />}
+    score={item.score} episode={episode(item) || progress} watchRatio={ratio} subtitle={item.year?.toString()} onOpen={onClick} />;
 }
 
-export function LibraryHome({ browser: b, browse, children }: {
-  browser: LibraryBrowser; browse: () => void; children: React.ReactNode;
+function FolderShelf({ browser, folder, index }: { browser: LibraryBrowser; folder: LibraryItem; index: number }) {
+  const node = useRef<HTMLElement>(null);
+  const [items, setItems] = useState<LibraryItem[] | null>();
+  const [retry, setRetry] = useState(0);
+  const load = useRef(browser.preview);
+  load.current = browser.preview;
+  useEffect(() => {
+    let live = true;
+    const fetch = () => {
+      void load.current(folder).then(rows => { if (live) setItems(rows); }, () => { if (live) setItems(null); });
+    };
+    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) { observer?.disconnect(); fetch(); }
+    }, { rootMargin: "160px" });
+    if (observer && node.current) observer.observe(node.current); else fetch();
+    return () => { live = false; observer?.disconnect(); };
+  }, [folder, retry]);
+  return <section ref={node} className="mb-6 a-rise" aria-label={folder.title}>
+    <ChannelHeading label={folder.title} allLabel={tr("common.more")} onOpenAll={() => void browser.open(index)} />
+    {items === undefined ? <ShelfSkeleton count={5} /> : items === null ?
+      <Button className="min-h-11 text-primary" onClick={() => { setItems(undefined); setRetry(n => n + 1); }}>{tr("common.retry")}</Button>
+      : !items.length ? <p className="text-sm text-mut">{tr("library.empty")}</p> :
+        <HorizontalShelf label={folder.title} active itemCount={items.length}>
+          {items.map(item => <div className="ios-row-card" key={item.id}>
+            <LibraryCard item={item} onClick={() => void browser.openPreview(folder, item)} />
+          </div>)}
+        </HorizontalShelf>}
+  </section>;
+}
+
+export function LibraryOverview({ browser: b, home, children }: {
+  browser: LibraryBrowser; home: boolean; children?: ReactNode;
 }) {
-  const hero = b.latest.find(item => !item.folder) ?? b.latest[0];
-  return <>
-    {hero && <Button disabled={b.busy} onClick={() => b.openLatest(hero)}
-      className="relative isolate flex h-[clamp(17rem,42dvh,30rem)] w-full items-end overflow-hidden rounded-3xl text-left text-white pressable">
-      <LibraryPoster wide item={hero} className="absolute inset-0 -z-20" />
-      <span className="absolute inset-0 -z-10 bg-linear-to-t from-black/95 via-black/30 to-transparent" />
-      <span className="grid w-full min-w-0 gap-2 p-5 sm:p-8">
-        <strong className="truncate text-3xl tracking-tight sm:text-5xl">{hero.title}</strong>
-        {hero.year && <span className="text-sm">{hero.year}</span>}
-        {hero.overview && <span className="line-clamp-2 max-w-xl text-sm opacity-85">{hero.overview}</span>}
-        <span className="mt-2 flex min-h-11 w-fit items-center gap-2 rounded-full bg-white px-6 font-semibold text-black">
-          {!hero.folder && <IPlayF size={16} />}{hero.folder ? tr("library.browse") : tr("common.play")}
-        </span>
-      </span>
-    </Button>}
+  const [expanded, setExpanded] = useState(false);
+  const rows = (b.current?.items ?? []).map((item, index) => ({ item, index }));
+  const folders = rows.filter(({ item }) => item.folder);
+  const files = rows.filter(({ item }) => !item.folder);
+  const links = expanded || folders.length <= 5 ? folders : folders.slice(0, 4);
+  const slides = b.latest.filter(item => item.poster).slice(0, MAX_HERO_SLIDES).map(item => ({
+    key: item.id, channelLabel: "", episode: episode(item), open: () => b.openLatest(item),
+    video: { title: item.title, tags: item.genres?.length ? item.genres : item.year ? [String(item.year)] : [], score: item.score ?? 0 },
+    artwork: <LibraryPoster item={item} className="size-full" />,
+  }));
+  const showLatest = home || !folders.length || slides.length < MIN_HERO_SLIDES;
+  return <div className="min-w-0">
+    <PosterCarousel slides={slides} loading={b.latestStatus === "loading"} />
+    {!home && links.length > 0 && <CollectionLinks className="ios-category-links mb-5" data-count={links.length + Number(links.length < folders.length)}>
+      {links.map(({ item, index }, i) => {
+        const Icon = icons[i % icons.length];
+        return <CollectionLink key={item.id} title={item.title} icon={<Icon size={15} />} onClick={() => void b.open(index)} />;
+      })}
+      {links.length < folders.length && <CollectionLink title={tr("category.allCategories")} icon={<ILayers size={15} />} onClick={() => setExpanded(true)} />}
+    </CollectionLinks>}
     {children}
-    {b.latestStatus === "loading" ? <Loader label={tr("common.loading")} /> : b.latestStatus === "failed" ?
-      <Button className="min-h-11 text-primary" onClick={b.retryDiscovery}>{tr("library.listFailed")} {tr("common.retry")}</Button> : null}
-    {hero && <section><h2 className="mb-3 text-lg font-semibold">{tr("library.latest")}</h2>
-      <div className={grid}>{b.latest.map(item => <Tile key={item.id} busy={b.busy} item={item} onClick={() => b.openLatest(item)} />)}</div>
+    {b.latestStatus === "failed" && <Button className="min-h-11 text-primary" onClick={b.retryDiscovery}>{tr("library.listFailed")} {tr("common.retry")}</Button>}
+    {showLatest && b.latest.length > 0 && <section className="mb-6">
+      <h2 className="ios-channel-heading-title mb-3">{tr("library.latest")}</h2>
+      <div className={grid}>{b.latest.map(item => <LibraryCard key={item.id} item={item} onClick={() => b.openLatest(item)} />)}</div>
     </section>}
-    {!hero && b.latestStatus !== "loading" && <Button className="min-h-14 rounded-2xl bg-s2 text-primary" onClick={browse}>{tr("nav.categories")}</Button>}
-  </>;
+    {(!home || (!b.latest.length && b.latestStatus !== "loading")) && folders.map(({ item, index }) => <FolderShelf key={item.id} folder={item} index={index} browser={b} />)}
+    {files.length > 0 && <div className={grid} aria-label={tr("library.browse")} role="region">
+      {files.map(({ item, index }) => <LibraryCard key={item.id} item={item} onClick={() => void b.open(index)} />)}
+    </div>}
+    {b.busy && !rows.length && <Loader label={tr("common.loading")} />}
+    {!rows.length && !b.busy && !b.error && !b.latest.length && b.latestStatus === "ready" && <Empty icon={<IFilm />} title={tr("library.empty")} />}
+    {b.error && <p role="alert" className="text-danger">{tr(b.error)}</p>}
+    {(b.error || b.current?.more) && <Button disabled={b.busy} className="min-h-11 text-primary" onClick={b.loadMore}>{b.error ? tr("common.retry") : tr("common.loadMore")}</Button>}
+  </div>;
 }
 
 export function LibraryWall({ browser: b, search }: { browser: LibraryBrowser; search: boolean }) {
@@ -53,7 +102,7 @@ export function LibraryWall({ browser: b, search }: { browser: LibraryBrowser; s
   const remote = search && b.remote;
   const query = remote ? b.query : filter;
   const hint = remote ? tr("common.search") : tr("library.searchLoaded");
-  const section = !b.current?.parent && !remote;
+
   const items = remote ? b.results : b.current?.items ?? [];
   const rows = items.map((item, index) => ({ item, index })).filter(({ item }) => remote || item.title.toLowerCase().includes(query.trim().toLowerCase()));
   if (sort) rows.sort((a, z) => a.item.title.localeCompare(z.item.title));
@@ -61,12 +110,11 @@ export function LibraryWall({ browser: b, search }: { browser: LibraryBrowser; s
   const failed = remote ? b.searchStatus === "failed" : !!b.error;
   return <section className="grid min-w-0 grid-cols-1 gap-4">
     <div className="flex items-center gap-2">
-      <Input type="search" value={query} maxLength={128} onChange={e => (remote ? b.setQuery : setFilter)(e.target.value)}
-        aria-label={hint} placeholder={hint} className="min-h-11 min-w-0 flex-1 rounded-full bg-s2 px-4 text-[16px]" />
+      <LocalSearchInput maxLength={128} value={query} onChange={remote ? b.setQuery : setFilter} placeholder={hint} className="min-w-0 flex-1" />
       <Button className="min-h-11 text-sm text-mut aria-pressed:text-primary" aria-pressed={sort} onClick={() => setSort(!sort)}>{tr("library.sortTitle")}</Button>
     </div>
-    <div className={section ? "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" : grid}>
-      {rows.map(({ item, index }) => <Tile key={item.id} item={item} wide={section && item.folder} busy={b.busy}
+    <div className={grid}>
+      {rows.map(({ item, index }) => <LibraryCard key={item.id} item={item}
         onClick={() => remote ? b.openLatest(item) : void b.open(index)} />)}
     </div>
     {loading && <Loader label={tr("common.loading")} />}

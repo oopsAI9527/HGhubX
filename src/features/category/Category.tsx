@@ -1,3 +1,4 @@
+import { ChannelHeading } from "../../shared/ui/ChannelHeading";
 import { Button } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type UIEvent } from "react";
@@ -58,21 +59,6 @@ function ShelfRow({ label, active = true, itemCount, children }: {
       {children}
     </HorizontalShelf>
   );
-}
-
-/** Section heading with a dedicated "all" hit target; the row itself must stay inert for vertical scrolling. */
-function ChannelHeading({ label, allLabel = tr("common.all"), onOpenAll }: {
-  icon?: ReactNode; label: string; allLabel?: string; onOpenAll: () => void;
-}) {
-  return <div className="ios-channel-heading">
-    <span className="flex-1 min-w-0">
-      <span role="heading" aria-level={2} className="ios-channel-heading-title">{label}</span>
-    </span>
-    <Button onClick={onOpenAll} aria-label={`${allLabel} · ${label}`}
-      className="ios-channel-heading-more pressable">
-      <span className="truncate">{allLabel}</span><IChevR size={14} className="shrink-0" />
-    </Button>
-  </div>;
 }
 
 type ResolvedChannel = {

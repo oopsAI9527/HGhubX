@@ -1,16 +1,16 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { fmtTime } from "../../shared/api/api";
+import { fmtTime, isMobile } from "../../shared/api/api";
 import { tr, useLocale } from "../../shared/i18n";
 import { useNavigation } from "../../shared/model/store";
 import { selectLibrary, useLibrarySource } from "../../shared/model/librarySource";
 import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
-import { LibraryWall, LibraryHome } from "./LibraryWall";
+import { LibraryWall, LibraryOverview, LibraryCard } from "./LibraryWall";
 import { IBack, IPlus, ITrash, IChevR, ILayers } from "../../shared/ui/icons";
 import { Button, Form, Input, Surface } from "../../shared/ui/ios/controls";
 import { Loader } from "../../shared/ui/ios/effects";
 import { registerOverlayBack } from "../../shared/lib/back";
 import { ConfirmDialog, Toggle } from "../../shared/ui/ui";
-import { LibraryPoster } from "./LibraryPoster";
+import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
 import LibraryPlayer from "./LibraryPlayer";
 import { labels, services, useLibrary, type LibraryBrowser } from "./useLibrary";
 
@@ -92,20 +92,16 @@ function ServerList({ browser }: { browser: LibraryBrowser }) {
 function RecentShelf({ browser }: { browser: LibraryBrowser }) {
   if (browser.historyFailed) return <p role="alert" className="text-sm text-danger">{tr("library.historyFailed")}</p>;
   if (!browser.recent.length) return null;
-  return <section className="min-w-0">
-    <h2 className="mb-2 text-[17px] font-semibold text-on">{browser.recent.some(item => item.resume > 0) ? tr("feed.continueWatching") : tr("library.recent")}</h2>
-    <div className="flex gap-3 overflow-x-auto pb-2">
-      {browser.recent.map(item => <Surface key={item.id} className="relative w-52 shrink-0 rounded-(--r-md) bg-s1 overflow-hidden">
-        <Button className="grid w-full grid-cols-1 gap-2 pb-2 text-left pressable" disabled={browser.busy} onClick={() => void browser.openRecent(item)}>
-          <LibraryPoster item={item} wide className="aspect-video w-full" />
-          <span className="truncate px-2 text-sm font-semibold text-on">{item.title}</span>
-          <span className="px-2 text-xs text-mut tabular-nums">{item.resume ? fmtTime(item.resume) : tr("common.play")}</span>
-          {!!item.duration && <span className="h-1 overflow-hidden rounded-full bg-s2"><span className="block h-full bg-primary" style={{ width: Math.min(100, item.resume / item.duration * 100) + "%" }} /></span>}
-        </Button>
-        <Button className="absolute right-0 top-0 grid size-11 place-items-center rounded-full bg-black/50 text-white" aria-label={tr("common.delete")}
+  return <section className="mb-6 min-w-0">
+    <h2 className="ios-channel-heading-title mb-3">{browser.recent.some(item => item.resume > 0) ? tr("feed.continueWatching") : tr("library.recent")}</h2>
+    <HorizontalShelf label={tr("library.recent")} active itemCount={browser.recent.length}>
+      {browser.recent.map(item => <div key={item.id} className="ios-row-card relative">
+        <LibraryCard item={item} progress={item.resume ? fmtTime(item.resume) : undefined} ratio={item.duration ? item.resume / item.duration : undefined}
+          onClick={() => void browser.openRecent(item)} />
+        <Button className="absolute right-1 top-1 z-10 grid size-10 place-items-center bg-black/50 text-white" aria-label={tr("common.delete")}
           onClick={() => void browser.removeRecent(item)}><ITrash size={15} /></Button>
-      </Surface>)}
-    </div>
+      </div>)}
+    </HorizontalShelf>
   </section>;
 }
 
@@ -146,22 +142,33 @@ export default function LibraryPage({ active }: { active: boolean }) {
     return () => window.removeEventListener(event, reset);
   }, [active, selected, playing, view, browser]);
   const search = view === "search" && !inner;
-  const browse = () => setTab("category", "root");
+  const overview = !inner && !!current && (view === "category" || view === "home" || (!selected && !managing));
+  const categories = overview && view !== "home";
+  const count = current?.items.filter(item => item.folder).length ?? 0;
   const title = current?.title || (browser.editing ? tr("library.editServer") : form ? tr("library.addServer")
     : search ? tr("common.search") : view === "category" ? tr("nav.categories") : tr("library.title"));
   return <div className="ios-page absolute inset-0 flex flex-col bg-bg text-on">
-    <header className="ios-page-heading flex shrink-0 items-center gap-2">
+    {categories ? <div className="ios-page-heading ios-category-header shrink-0">
+      <div className="ios-category-heading-row">
+        <div className="ios-category-heading-title">
+          <h1 className="ios-page-title text-on shrink-0">{tr("nav.categories")}</h1>
+          {count > 0 && <span className="text-[12.5px] font-medium text-mut whitespace-nowrap">{tr("category.channels", count)}</span>}
+        </div>
+        {isMobile && <ActiveSourcePill className="ios-category-source-pill" />}
+        {!selected && <Button className="min-h-11 text-mut" onClick={() => browser.disconnect(activeId)}>{tr("library.disconnect")}</Button>}
+      </div>
+    </div> : view !== "home" || inner || isMobile ? <header className="ios-page-heading flex shrink-0 items-center gap-2">
       {inner && <Button className="ios-icon-button" aria-label={tr("common.back")} onClick={back}><IBack size={20} /></Button>}
       {view !== "home" || inner ? <h1 className="ios-page-title min-w-0 flex-1 truncate">{title}</h1> : null}
-      {!inner && <ActiveSourcePill />}
+      {isMobile && !inner && <ActiveSourcePill />}
       {view === "home" && !inner && <Button className="ml-auto min-h-11 text-primary" onClick={() => setTab("search", "root")}>{tr("common.search")}</Button>}
       {managing && !form && <Button className="ios-filter-pill flex min-h-11 shrink-0 items-center gap-1 text-primary" disabled={busy || savedBusy} onClick={browser.addServer}>
         <IPlus size={17} />{tr("library.addServer")}
       </Button>}
       {!selected && current && !inner && <Button className="min-h-11 text-mut" onClick={() => browser.disconnect(activeId)}>{tr("library.disconnect")}</Button>}
-    </header>
-    <div key={JSON.stringify([view, current?.parent])} className="ios-page-body scroll-y min-h-0 flex-1 pb-28 pt-3">
-      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-5">
+    </header> : null}
+    <div key={JSON.stringify([view, current?.parent])} className={overview ? "scroll-y min-h-0 flex-1 pb-28 pt-1" : "ios-page-body scroll-y min-h-0 flex-1 pb-28 pt-3"}>
+      <div className={overview ? "min-w-0" : "mx-auto grid max-w-6xl grid-cols-1 gap-5"}>
         {browser.savedError && <p role="alert" className="text-sm text-danger">{tr("library.saveFailed")}</p>}
         {browser.opening && <div role="status">{tr("library.opening")}</div>}
         {savedBusy ? <Loader label={tr("common.loading")} /> : form ? <Surface className="mx-auto w-full max-w-xl rounded-(--r-md) bg-s1 p-4">
@@ -171,7 +178,7 @@ export default function LibraryPage({ active }: { active: boolean }) {
             <p role="alert">{tr("library.connectFailed")}</p>
             <Button variant="primary" className="min-h-11" onClick={() => selectLibrary(source.id, source.name)}>{tr("common.retry")}</Button>
             <Button className="min-h-11 text-primary" onClick={() => setTab("library", "root")}>{tr("library.saved")}</Button>
-          </div> : view === "home" && !inner ? <LibraryHome browser={browser} browse={browse}><RecentShelf browser={browser} /></LibraryHome>
+          </div> : overview ? <LibraryOverview browser={browser} home={view === "home"}>{view === "home" && <RecentShelf browser={browser} />}</LibraryOverview>
           : <LibraryWall browser={browser} search={search} />}
       </div>
     </div>

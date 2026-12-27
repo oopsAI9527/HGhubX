@@ -65,6 +65,10 @@ struct LibraryItem {
 #[derive(Default, Serialize)]
 struct ItemDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
+    score: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    genres: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     year: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     overview: Option<String>,

@@ -31,6 +31,8 @@ export type LibraryItem = {
   folder: boolean;
   poster?: boolean;
   year?: number;
+  score?: number;
+  genres?: string[];
   overview?: string;
   episode?: number;
   season?: number;
@@ -75,6 +77,8 @@ function listItem(item: LibraryItem): LibraryItem {
   const hasAddress = /:\/\/|^\s*\/\//;
   const result: LibraryItem = { id, title: hasAddress.test(title) ? "" : title, folder };
   if (item.poster) result.poster = true;
+  if (Number.isFinite(item.score)) result.score = item.score;
+  if (Array.isArray(item.genres)) result.genres = item.genres.filter(g => typeof g === "string" && !hasAddress.test(g));
   if (Number.isFinite(year)) result.year = year;
   if (typeof overview === "string" && !hasAddress.test(overview)) result.overview = overview;
   if (Number.isFinite(episode)) result.episode = episode;
@@ -411,8 +415,36 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
     if (active.path.length > 1) save({ ...active, path: [active.path[0]], fromAggregate: false });
   }
 
+  const previews = useRef(new Map<string, Promise<LibraryItem[]>>());
+  useLayoutEffect(() => { previews.current.clear(); }, [session]);
+  function preview(folder: LibraryItem) {
+    if (!session || !active || !active.path[0].items.includes(folder) || !folder.folder) return Promise.reject();
+    const cache = previews.current;
+    const cached = cache.get(folder.id);
+    if (cached) return cached;
+    const request = invoke<Page>("library_list", { session, parent: folder.id, offset: 0 })
+      .then(page => {
+        if (sessions.current.get(active.id) !== session) throw new Error();
+        return page.items.slice(0, 12).map(listItem);
+      });
+    cache.set(folder.id, request);
+    void request.catch(() => { if (cache.get(folder.id) === request) cache.delete(folder.id); });
+    return request;
+  }
+
+  async function openPreview(folder: LibraryItem, item: LibraryItem) {
+    if (!active || pending.current) return;
+    const rows = await previews.current.get(folder.id)?.catch(() => undefined);
+    if (!rows?.includes(item) || pending.current || sessions.current.get(active.id) !== session) return;
+    openPublished(active, item);
+  }
+
   function openLatest(item: LibraryItem) {
     if (!active || pending.current || (!latest.includes(item) && !results.includes(item))) return;
+    openPublished(active, item);
+  }
+
+  function openPublished(active: Server, item: LibraryItem) {
     if (!item.folder) { void playFile(active, item); return; }
     const next = { ...active, path: [active.path[0], directory(item)], fromAggregate: false };
     save(next);
@@ -529,7 +561,7 @@ export function useLibrary(onClose: () => void, enabled = true, onSelect?: (id: 
   }
 
   return {
-    latest, latestStatus, openLatest, goRoot, query, setQuery, remote, results, searchStatus,
+    preview, openPreview, latest, latestStatus, openLatest, goRoot, query, setQuery, remote, results, searchStatus,
     retryDiscovery: () => setRefresh(v => v + 1),
     choose: onSelect ?? ((id: string) => void connectSaved(id)),
     saved, savedBusy, savedError, editing, serverName, setServerName, saveEnabled, setSaveEnabled,

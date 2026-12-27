@@ -1,3 +1,5 @@
+import { LibraryChrome } from "./LibraryChrome";
+import PlayerControls from "./PlayerControls";
 import { useLibraryRetry } from "./useLibraryRetry";
 import { TrackMenu } from "./TrackMenu";
 import { Button, Input } from "../../shared/ui/ios/controls";
@@ -30,6 +32,7 @@ type Props = {
   poster?: string;          // 已处理好的封面地址（本地协议）
   autoPlay?: boolean;
   chapters?: import("./native/tracks").Chapter[];
+  libraryControls?: { setVolume: (value: number) => void; idleSecs: number };
   onBackToLibrary?: () => void;
   onMediaDuration?: (time: number) => void;
   initialStartTime?: number;
@@ -114,7 +117,7 @@ function InlineSeekRow({
 
 export default function Player({
   src, preferDirect = false, preferFlv = false, scopeKey, poster, autoPlay, active = true, backgroundPlay = false, autoPip = false, muted = false, volume = 1, rate: rateProp, onRateChange, loop = false,
-  chapters, onBackToLibrary, onMediaDuration, initialStartTime, onProgress, ambientGlow = false, pictureEnhancement, mediaMeta, balanceVolume = false, onEnded, onPlaying,
+  chapters, libraryControls, onBackToLibrary, onMediaDuration, initialStartTime, onProgress, ambientGlow = false, pictureEnhancement, mediaMeta, balanceVolume = false, onEnded, onPlaying,
   onTogglePlay, onToggleMute, controls = true, className = "", diagnosticContext = {},
 }: Props) {
   const surfaceRef = useRef<VideoHandle>(null);
@@ -387,7 +390,7 @@ export default function Player({
           />
 
           {errMsg && (
-            <div role="alert" className="absolute left-2 top-2 right-2 z-30 max-w-[min(360px,calc(100%-16px))] rounded-xl bg-black/88 px-3 py-2 text-[12px] leading-snug text-red-300 border border-white/15">
+            <div role="alert" style={libraryFailed ? { top: "50%", marginInline: "auto", transform: "translateY(-50%)" } : undefined} className="absolute left-2 top-2 right-2 z-30 max-w-[min(360px,calc(100%-16px))] rounded-xl bg-black/88 px-3 py-2 text-[12px] leading-snug text-red-300 border border-white/15">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="break-all flex-1 min-w-0">{onBackToLibrary ? tr("library.playFailed") : errMsg}</span>
                 <Button onClick={retry} disabled={!active} className="shrink-0 min-h-8 px-3 rounded-full bg-white text-[#191919] text-[12px] font-semibold pressable">{tr("common.retry")}</Button>
@@ -414,8 +417,29 @@ export default function Player({
             </Button>
           )}
 
-          {controls && !controlsLocked && !libraryFailed && (
+          {controls && !controlsLocked && !libraryFailed && onBackToLibrary && libraryControls && (
+            <LibraryChrome root={wrapRef} title={mediaMeta?.title} onBack={full ? handleToggleFull : onBackToLibrary}
+              hidden={hideInlineControls} idleSecs={playing && !waiting && !scrubbing ? libraryControls.idleSecs : 0}>
+              {(visible, setMenuOpen) => !isMobile && (
+                <PlayerControls videoFit={videoFit} onVideoFit={setVideoFit} paused={!playing}
+                  clock={playbackClock} duration={duration} rate={rate} muted={muted} volume={volume}
+                  fullscreen={full} visible={visible} seekEnabled={active} seekKey={src}
+                  onToggle={toggle} onSeek={(time, input) => handleSeekCommit(time, input ?? "desktop")}
+                  onSeekInteraction={handleSeekInteraction} onScrubbingChange={setScrubbing}
+                  onRate={applyRate} onMute={() => onToggleMute?.()} onVolume={libraryControls.setVolume}
+                  onLock={() => setControlsLocked(true)} onMenuOpenChange={setMenuOpen}
+                  pipVisible={pipSupported} onTogglePip={handleTogglePip} onFullscreen={handleToggleFull}
+                  tracks={<TrackMenu key={src} video={surfaceRef} chapters={chapters} />} />
+              )}
+            </LibraryChrome>
+          )}
+          {controls && !controlsLocked && !libraryFailed && (isMobile || !onBackToLibrary || !libraryControls) && (
             <div className="player-inline-controls" role="group" aria-label={tr("feed.playbackControls")}
+              style={onBackToLibrary ? {
+                paddingLeft: "max(12px,var(--sal,0px),env(safe-area-inset-left,0px))",
+                paddingRight: "max(12px,var(--sar,0px),env(safe-area-inset-right,0px))",
+                paddingBottom: "max(10px,var(--sab,0px),var(--native-sab,0px),env(safe-area-inset-bottom,0px))",
+              } : undefined}
               inert={hideInlineControls || undefined} aria-hidden={hideInlineControls || undefined}>
               <InlineSeekRow
                 clock={playbackClock}

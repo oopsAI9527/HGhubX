@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { cardIdentityKey } from "../../shared/api/cardKind";
 import { cardEpisodeLabel } from "../../shared/lib/episodeDisplay";
 import { tr } from "../../shared/i18n";
@@ -21,6 +21,21 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
   showChannelLabel?: boolean;
   loading?: boolean;
   onOpenSlide: (slide: CategoryHeroSlide) => void;
+}) {
+  return <PosterCarousel slides={slides.map(slide => ({
+    key: cardIdentityKey(slide.video), video: slide.video, channelLabel: slide.channelLabel,
+    episode: cardEpisodeLabel(slide.video), open: () => onOpenSlide(slide),
+  }))} showChannelLabel={showChannelLabel} loading={loading} />;
+});
+
+type PosterSlide = {
+  key: string; channelLabel: string; episode?: string; open: () => void;
+  artwork?: ReactNode;
+  video: { title: string; cover?: string; cover_fallbacks?: string[]; tags?: string[]; score: number };
+};
+
+export const PosterCarousel = memo(function PosterCarousel({ slides, showChannelLabel, loading }: {
+  slides: readonly PosterSlide[]; showChannelLabel?: boolean; loading?: boolean;
 }) {
   const visibleSlides = slides.slice(0, MAX_HERO_SLIDES);
   const count = visibleSlides.length;
@@ -123,7 +138,7 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
   }, [hasStage]);
 
   const foundIndex = activeKey
-    ? visibleSlides.findIndex((slide) => cardIdentityKey(slide.video) === activeKey)
+    ? visibleSlides.findIndex((slide) => slide.key === activeKey)
     : -1;
   const safeIndex = foundIndex >= 0 ? foundIndex : 0;
   const activeSlide = visibleSlides[safeIndex];
@@ -131,7 +146,7 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
 
   const selectIndex = (nextIndex: number) => {
     const target = visibleSlides[nextIndex];
-    if (target) setActiveKey(cardIdentityKey(target.video));
+    if (target) setActiveKey(target.key);
   };
 
   const step = (delta: -1 | 1) => {
@@ -182,13 +197,13 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
       return;
     }
     if (i === safeIndex) {
-      onOpenSlide(visibleSlides[i]);
+      visibleSlides[i].open();
     } else {
       selectIndex(i);
     }
   };
 
-  const epLabel = cardEpisodeLabel(activeItem);
+  const epLabel = activeSlide.episode;
   const channelLabel = showChannelLabel ? activeSlide.channelLabel.trim() : "";
   const normalizedChannel = channelLabel.toLowerCase();
   const displayTags = (activeItem.tags ?? [])
@@ -199,9 +214,9 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
 
   return (
     <div className="category-hero a-rise" data-category-hero="" data-tab-swipe-ignore="">
-      {activeItem.cover && (
+      {(activeSlide.artwork || activeItem.cover) && (
         <div className="category-hero-ambient" aria-hidden="true">
-          <Img src={activeItem.cover} fallbacks={activeItem.cover_fallbacks} eager alt="" />
+          {activeSlide.artwork ?? <Img src={activeItem.cover ?? ""} fallbacks={activeItem.cover_fallbacks} eager alt="" />}
         </div>
       )}
       <div
@@ -246,14 +261,14 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
               onClick={() => handleCardClick(i)}
               className={`category-hero-card${isCenter ? " is-center" : ""}`}
             >
-              <Img
-                src={item.cover}
+              {slide.artwork ?? <Img
+                src={item.cover ?? ""}
                 fallbacks={item.cover_fallbacks}
                 alt=""
                 eager={Math.abs(pos) <= 1}
                 fetchPriority={isCenter ? "high" : "auto"}
                 adaptive
-              />
+              />}
               {hasScore && (
                 <span className="category-hero-score" aria-hidden="true">
                   <IStarF size={11} />
@@ -278,7 +293,7 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
       <div className="category-hero-caption">
         <Button
           type="button"
-          onClick={() => onOpenSlide(activeSlide)}
+          onClick={() => activeSlide.open()}
           className="category-hero-title"
         >
           <span className="truncate">{activeItem.title}</span>
@@ -295,7 +310,7 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
           <div className="category-hero-dots" role="group" aria-label={tr("category.discover")}>
             {visibleSlides.map((slide, i) => (
               <button
-                key={cardIdentityKey(slide.video)}
+                key={slide.key}
                 type="button"
                 aria-label={slide.video.title}
                 aria-current={i === safeIndex ? "true" : undefined}

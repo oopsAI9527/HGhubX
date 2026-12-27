@@ -60,7 +60,7 @@ import { DuoSeatedDeckContext, HomeNavIdleContext, type HomeNavIdle } from "../f
 import { Empty, ToastHost } from "../shared/ui/ui";
 import ErrorBoundary from "../shared/ui/ErrorBoundary";
 import { tracePlayback } from "../shared/diagnostics/playbackDiagnostics";
-import { IFilm, IGrid, IGridF, IHome, IHomeF, ISearch, ISearchF, IUser, IUserF } from "../shared/ui/icons";
+import { IGrid, IGridF, IHome, IHomeF, ISearch, ISearchF, IUser, IUserF } from "../shared/ui/icons";
 import { useAndroidMd3Enabled } from "../shared/lib/dynamicColor";
 import { isNativePipActive, subscribeNativePip } from "../features/playback/nativePip";
 import { isVideoInWebPip, subscribeWebPip } from "../features/playback/webPip";
@@ -206,12 +206,12 @@ function useAvailableTabs(): readonly Tab[] {
     || capabilities.posts
     || Boolean(activeSource?.catalog?.channels?.some((c) => (c.kind === "post" ? capabilities.posts : capabilities.catalog.categories)));
   return useMemo<readonly Tab[]>(() => {
-    if (library.id) return ["home", "category", "search", "profile", "library"];
+    if (library.id) return ["home", "category", "search", "profile"];
     const tabs: Tab[] = [];
     if (canHome) tabs.push("home");
     if (canSearch) tabs.push("search");
     if (canCategory) tabs.push("category");
-    tabs.push("library", "profile");
+    tabs.push("profile");
     return tabs;
   }, [canHome, canSearch, canCategory, library.id]);
 }
@@ -275,12 +275,11 @@ const TabBar = memo(function TabBar({ swipe, homeIdle, duoEdge = "bottom", navRa
     { key: "home", label: tr("nav.home"), Icon: IHome, Active: IHomeF },
     { key: "search", label: tr("common.search"), Icon: ISearch, Active: ISearchF },
     { key: "category", label: tr("nav.categories"), Icon: IGrid, Active: IGridF },
-    { key: "library", label: tr("library.title"), Icon: IFilm, Active: IFilm },
     { key: "profile", label: tr("nav.profile"), Icon: IUser, Active: IUserF },
   ] as const;
   const duoVertical = duoEdge === "right" || duoEdge === "left";
   const serverSelected = !!useLibrarySource().id;
-  const allAvailable = allItems.filter(item => availableTabs.includes(item.key) && (!serverSelected || item.key !== "library" || tab === "library"))
+  const allAvailable = allItems.filter(item => availableTabs.includes(item.key))
     .sort((a, b) => availableTabs.indexOf(a.key) - availableTabs.indexOf(b.key));
   const searchItem = duoVertical ? allAvailable.find(item => item.key === "search") : undefined;
   const items = searchItem ? allAvailable.filter(item => item.key !== "search") : allAvailable;
@@ -380,7 +379,7 @@ const TabBar = memo(function TabBar({ swipe, homeIdle, duoEdge = "bottom", navRa
 
   const overVideo = !serverSelected && tab === "home";
   const md3 = useAndroidMd3Enabled();
-  const shrinkEligible = !md3 && !duoVertical && !navRail && !overVideo;
+  const shrinkEligible = activeIndex >= 0 && !md3 && !duoVertical && !navRail && !overVideo;
   const [shrunk, setShrunk] = useState(false);
   const effectiveShrunk = shrinkEligible && shrunk;
   const splitSearchTab = shrinkEligible && tab !== "search"
@@ -525,7 +524,7 @@ const TabBar = memo(function TabBar({ swipe, homeIdle, duoEdge = "bottom", navRa
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (duoVertical || navRail || effectiveShrunk) return;
+    if (activeIndex < 0 || duoVertical || navRail || effectiveShrunk) return;
     suppressClickRef.current = false;
     window.clearTimeout(suppressTimerRef.current);
     if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
@@ -707,7 +706,7 @@ const TabBar = memo(function TabBar({ swipe, homeIdle, duoEdge = "bottom", navRa
         onPointerCancel={(e) => finishDrag(e, true)}
         onClickCapture={onClickCapture}>
       <span ref={glowRef} className="ios-nav-glow" aria-hidden="true" />
-      <div ref={dropRef} className={`hg-drop${dragState.active ? " is-dragging" : ""}`} aria-hidden="true"><LiquidIndicator /></div>
+      <div ref={dropRef} style={activeIndex < 0 ? { visibility: "hidden" } : undefined} className={`hg-drop${dragState.active ? " is-dragging" : ""}`} aria-hidden="true"><LiquidIndicator /></div>
       <div className="ios-mobile-nav-items">
         {items.map(({ key, label, Icon, Active }, i) => {
           const isHighlighted = previewIndex === i;
@@ -1164,8 +1163,10 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
   const sourceScope = library.id ? "library:" + library.revision : activeSource
     ? `${activeSource.id}@${activeSource.version}@${activeSource.installedAt}`
     : "";
-  const availableTabs = useAvailableTabs();
-  const defaultTab = availableTabs[0] ?? "profile";
+  const mainTabs = useAvailableTabs();
+  // 管理页仅在显式进入时挂载，不占用主导航、滑动或数字快捷键的位置。
+  const availableTabs = useMemo<readonly Tab[]>(() => tab === "library" ? [...mainTabs, "library"] : mainTabs, [mainTabs, tab]);
+  const defaultTab = mainTabs[0] ?? "profile";
   const goDefaultTab = useCallback(() => setTab(defaultTab), [setTab, defaultTab]);
   const [visitedState, setVisitedState] = useState<{ scope: string; tabs: ReadonlySet<Tab> }>(() => ({
     scope: sourceScope,
@@ -1666,13 +1667,14 @@ const AppBody = memo(function AppBody({ sourceOverlayOpen, onOpenSourceSwitcher 
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) {
-        if (e.key === "Escape") t.blur();
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) {
+        if (e.key === "Escape" && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) t.blur();
         return;
       }
       if (loginOpen) { if (e.key === "Escape") setLoginOpen(false); return; }
       if (e.key === "Escape") { if (runBack()) return; if (sourceOverlayOpen) { closeQuickOverlay(); return; } if (fs) { setFs(false); return; } if (getFullscreenElement()) { void exitDocumentFullscreen().catch(() => {}); return; } if (stack.length) pop(); return; }
-      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.isComposing) return;
+      if (sourceOverlayOpen || t?.closest?.('[role="dialog"], [role="menu"]')) return;
       if (e.key === "/" && availableTabs.includes("search")) { e.preventDefault(); setTab("search", "root"); return; }
       if (["1", "2", "3", "4", "5"].includes(e.key) && !e.repeat) {
         const next = availableTabs[Number(e.key) - 1];
@@ -1915,7 +1917,6 @@ const ShellInner = memo(function ShellInner({ collapsed, theater, portraitDocked
         const targets: (() => void)[] = [];
         if (availableTabs.includes("home")) targets.push(() => setTab("home"));
         if (availableTabs.includes("category")) targets.push(() => setTab("category"));
-        targets.push(() => setTab("library"));
         targets.push(() => setTab("profile"));
         if (!libraryMode && capabilities.catalog.rankings) {
           targets.push(() => { if (railBucket !== "ranks" || stack.length > 1) openRootPage({ kind: "ranks" }); });
@@ -2385,7 +2386,7 @@ const TabEffectsBridge = memo(function TabEffectsBridge({
   }, []);
 
   useEffect(() => {
-    if (railBucket === null && !availableTabs.includes(tab)) setTab(defaultTab);
+    if (railBucket === null && tab !== "library" && !availableTabs.includes(tab)) setTab(defaultTab);
   }, [availableTabs, tab, railBucket, defaultTab, setTab]);
   useEffect(() => {
     tracePlayback("navigation.change", { tab, stack: stack.map(p => ({ page: p.kind, key: p.key })), login_open: loginOpen });
