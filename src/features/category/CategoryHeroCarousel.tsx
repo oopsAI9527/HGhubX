@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { cardIdentityKey } from "../../shared/api/cardKind";
 import { cardEpisodeLabel } from "../../shared/lib/episodeDisplay";
 import { tr } from "../../shared/i18n";
@@ -6,6 +6,10 @@ import { Button } from "../../shared/ui/ios/controls";
 import { Img } from "../../shared/ui/ui";
 import { IChevL, IChevR, IStarF } from "../../shared/ui/icons";
 import { MAX_HERO_SLIDES, MIN_HERO_SLIDES, type CategoryHeroSlide } from "./categoryOverview";
+
+const SWIPE_LOCK_PX = 8;
+const SWIPE_COMMIT_PX = 36;
+const CLICK_SUPPRESS_MS = 450;
 
 export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
   slides,
@@ -21,8 +25,102 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
   const visibleSlides = slides.slice(0, MAX_HERO_SLIDES);
   const count = visibleSlides.length;
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const touchRef = useRef<{ x: number; y: number; lastX: number; lastY: number; axis: "x" | "y" | null } | null>(null);
   const suppressClickRef = useRef(false);
+  const suppressTimerRef = useRef<number | undefined>(undefined);
+  const stepRef = useRef<(delta: -1 | 1) => void>(() => {});
+  const countRef = useRef(count);
+  countRef.current = count;
+
+  const clearClickSuppression = () => {
+    if (suppressTimerRef.current !== undefined) {
+      window.clearTimeout(suppressTimerRef.current);
+      suppressTimerRef.current = undefined;
+    }
+    suppressClickRef.current = false;
+  };
+
+  const armClickSuppression = () => {
+    clearClickSuppression();
+    suppressClickRef.current = true;
+    suppressTimerRef.current = window.setTimeout(() => {
+      suppressTimerRef.current = undefined;
+      suppressClickRef.current = false;
+    }, CLICK_SUPPRESS_MS);
+  };
+
+  const hasStage = !(loading && count === 0) && count >= MIN_HERO_SLIDES;
+
+  useEffect(() => {
+    if (!hasStage) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (countRef.current < 2 || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      clearClickSuppression();
+      touchRef.current = {
+        x: touch.clientX,
+        y: touch.clientY,
+        lastX: touch.clientX,
+        lastY: touch.clientY,
+        axis: null,
+      };
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      const state = touchRef.current;
+      if (!state) return;
+      if (event.touches.length !== 1) {
+        touchRef.current = null;
+        return;
+      }
+      const touch = event.touches[0];
+      state.lastX = touch.clientX;
+      state.lastY = touch.clientY;
+      const dx = touch.clientX - state.x;
+      const dy = touch.clientY - state.y;
+      if (!state.axis) {
+        if (Math.abs(dx) < SWIPE_LOCK_PX && Math.abs(dy) < SWIPE_LOCK_PX) return;
+        state.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "x" : "y";
+      }
+      if (state.axis === "x" && event.cancelable) {
+        event.preventDefault();
+      }
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      const state = touchRef.current;
+      touchRef.current = null;
+      if (!state || state.axis === "y") return;
+      const touch = event.changedTouches[0];
+      const dx = (touch ? touch.clientX : state.lastX) - state.x;
+      const dy = (touch ? touch.clientY : state.lastY) - state.y;
+      if (Math.abs(dx) < SWIPE_COMMIT_PX || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
+      armClickSuppression();
+      stepRef.current(dx < 0 ? 1 : -1);
+    };
+
+    const onTouchCancel = () => {
+      touchRef.current = null;
+    };
+
+    stage.addEventListener("touchstart", onTouchStart, { passive: true });
+    stage.addEventListener("touchmove", onTouchMove, { passive: false });
+    stage.addEventListener("touchend", onTouchEnd, { passive: true });
+    stage.addEventListener("touchcancel", onTouchCancel, { passive: true });
+    return () => {
+      stage.removeEventListener("touchstart", onTouchStart);
+      stage.removeEventListener("touchmove", onTouchMove);
+      stage.removeEventListener("touchend", onTouchEnd);
+      stage.removeEventListener("touchcancel", onTouchCancel);
+      touchRef.current = null;
+      clearClickSuppression();
+    };
+  }, [hasStage]);
 
   const foundIndex = activeKey
     ? visibleSlides.findIndex((slide) => cardIdentityKey(slide.video) === activeKey)
@@ -30,6 +128,17 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
   const safeIndex = foundIndex >= 0 ? foundIndex : 0;
   const activeSlide = visibleSlides[safeIndex];
   const activeItem = activeSlide?.video;
+
+  const selectIndex = (nextIndex: number) => {
+    const target = visibleSlides[nextIndex];
+    if (target) setActiveKey(cardIdentityKey(target.video));
+  };
+
+  const step = (delta: -1 | 1) => {
+    if (count < 2) return;
+    selectIndex((safeIndex + delta + count) % count);
+  };
+  stepRef.current = step;
 
   if (loading && count === 0) {
     return (
@@ -44,30 +153,22 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
 
   if (count < MIN_HERO_SLIDES || !activeSlide || !activeItem) return null;
 
-  const selectIndex = (nextIndex: number) => {
-    const target = visibleSlides[nextIndex];
-    if (target) setActiveKey(cardIdentityKey(target.video));
-  };
-
-  const step = (delta: -1 | 1) => {
-    if (count < 2) return;
-    selectIndex((safeIndex + delta + count) % count);
-  };
-
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") return;
     if (count < 2 || !event.isPrimary) return;
-    suppressClickRef.current = false;
+    clearClickSuppression();
     dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
   };
 
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") return;
     const start = dragRef.current;
     if (!start || start.id !== event.pointerId) return;
     dragRef.current = null;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
-    if (Math.abs(dx) < 36 || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
-    suppressClickRef.current = true;
+    if (Math.abs(dx) < SWIPE_COMMIT_PX || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
+    armClickSuppression();
     step(dx < 0 ? 1 : -1);
   };
 
@@ -77,7 +178,7 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
 
   const handleCardClick = (i: number) => {
     if (suppressClickRef.current) {
-      suppressClickRef.current = false;
+      clearClickSuppression();
       return;
     }
     if (i === safeIndex) {
@@ -97,14 +198,16 @@ export const CategoryHeroCarousel = memo(function CategoryHeroCarousel({
   const hasSub = Boolean(channelLabel || epLabel || displayTags.length);
 
   return (
-    <div className="category-hero a-rise" data-category-hero="">
+    <div className="category-hero a-rise" data-category-hero="" data-tab-swipe-ignore="">
       {activeItem.cover && (
         <div className="category-hero-ambient" aria-hidden="true">
           <Img src={activeItem.cover} fallbacks={activeItem.cover_fallbacks} eager alt="" />
         </div>
       )}
       <div
+        ref={stageRef}
         className="category-hero-stage"
+        data-tab-swipe-ignore=""
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
