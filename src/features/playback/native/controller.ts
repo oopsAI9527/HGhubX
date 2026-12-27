@@ -1,3 +1,4 @@
+import { tracePlayback } from "../../../shared/diagnostics/playbackDiagnostics";
 import type { VideoHandle, VideoSurfaceProps } from "../VideoSurface";
 import { consumeSleepTimerEpisodeEnd, SLEEP_TIMER_FIRED_EVENT } from "../../../shared/model/sleepTimer";
 import { clearDesktopVideoDimensions, reportDesktopVideoDimensions } from "../../../shared/model/portraitDock";
@@ -30,6 +31,7 @@ export function startNative(
   const abort = () => {
     if (stopped || failed) return;
     failed = true;
+    if (initial.route.startsWith("/seg?library=")) tracePlayback("library.native_fallback", { ready: clock.ready });
     void player.close().then(() => {
       if (!stopped) initial.fallback(clock.time, wanted);
     });
@@ -129,6 +131,7 @@ export function startNative(
     if (!next.ready) return;
     const first = !clock.ready;
     clock.ready = true;
+    if (first && initial.route.startsWith("/seg?library=")) tracePlayback("library.native_ready");
     if (first) { p.onClearError?.(); event("loadeddata"); }
     if (next.width && next.height && reportedSize !== `${next.width}x${next.height}`) {
       clock.width = next.width; clock.height = next.height;

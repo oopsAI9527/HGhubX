@@ -1,10 +1,12 @@
-use super::catalog::{video_type, Page};
+use super::catalog::{valid_year, video_type, Page};
 use super::transport::{read, Server};
-use super::{Checked, Entry, Target};
+use super::{Checked, Entry, ItemDetails, Target};
 use percent_encoding::percent_decode_str;
+use regex::Regex;
 use reqwest::{header, Method, StatusCode};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 use url::Url;
 
 const PROPERTIES: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -31,8 +33,67 @@ pub(super) async fn list(server: &Server, folder: &Url, offset: u32) -> Checked<
         .map_err(|_| ())??;
     for entry in &mut page.rows {
         entry.title = server.title(&entry.title)?;
+        // 只解析当前页的文件。显示名可能是别名，取已校验路径的最后一段。
+        if entry.target.mime.is_none() {
+            continue;
+        }
+        let filename = entry
+            .target
+            .url
+            .path_segments()
+            .and_then(|mut path| path.next_back())
+            .and_then(|part| percent_decode_str(part).decode_utf8().ok());
+        if let Some(name) = filename.and_then(|raw| server.metadata_text(&raw)) {
+            entry.details = filename_details(&name);
+        }
     }
     Ok(page)
+}
+
+fn filename_details(name: &str) -> ItemDetails {
+    static SERIES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?ix)(?:^|[^a-z0-9])(?:
+                s(?:eason)?[\s._-]*(?<season>[0-9]{1,3})
+                    (?:[\s._-]*e(?:p(?:isode)?)?[\s._-]*(?<episode>[0-9]{1,4}))?
+                | (?<sx>[0-9]{1,2})x(?<ex>[0-9]{1,3})
+                | e(?:p(?:isode)?)?[\s._-]*(?<ep>[0-9]{1,4})
+            )(?:$|[^a-z0-9])",
+        )
+        .expect("series filename pattern")
+    });
+    static CHINESE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"第\s*([0-9]{1,4})\s*([季集话話])").expect("series number pattern")
+    });
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    // 只取独立年份，排除 1080p、1920x1080、E2024 等数字片段。
+    let year = stem
+        .rsplit(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| part.len() == 4)
+        .filter_map(|part| part.parse::<u32>().ok())
+        .find(valid_year);
+    let mut details = ItemDetails {
+        year,
+        ..ItemDetails::default()
+    };
+    if let Some(captures) = SERIES.captures(stem) {
+        let value = |key: &str| captures.name(key)?.as_str().parse::<u32>().ok();
+        details.season = value("season").or_else(|| value("sx"));
+        details.episode = value("episode")
+            .or_else(|| value("ex"))
+            .or_else(|| value("ep"));
+    }
+    for captures in CHINESE.captures_iter(stem) {
+        let field = if &captures[2] == "季" {
+            &mut details.season
+        } else {
+            &mut details.episode
+        };
+        if field.is_none() {
+            *field = captures[1].parse().ok();
+        }
+    }
+    details
 }
 
 fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
@@ -129,6 +190,7 @@ fn parse(bytes: &[u8], folder: &Url, offset: u32) -> Checked<Page> {
             Entry {
                 title,
                 target: Target { url, mime },
+                details: ItemDetails::default(),
             },
         );
     }

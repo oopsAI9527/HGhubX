@@ -46,3 +46,28 @@
   height: 1px;
   overflow: hidden;
 }
+.tv-home-heading,
+.tv-home-heading > button {
+  display: flex;
+  align-items: center;
+}
+.tv-home-heading > button {
+  margin-left: 1.2rem;
+  min-height: 2.15rem;
+  padding: .28rem .85rem;
+  border-radius: 999px;
+}
+.tv-home-heading > button svg { margin-right: .45rem; }
+.tv-library-actions { margin: .55rem 0 .75rem; }
+[data-tv-region="library-items"] > button > span > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-tv-region="library-items"] small {
+  margin-top: .18rem;
+  font-size: .85em;
+  font-weight: normal;
+  opacity: .8;
+}

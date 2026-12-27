@@ -1,8 +1,9 @@
 import { drainProgress, playbackInfo, type PlaybackInfo } from "./progress";
 import { invoke } from "@tauri-apps/api/core";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { tracePlayback } from "../../shared/diagnostics/playbackDiagnostics";
 import { LOCAL } from "../../shared/api/api";
-import { N_ } from "../../shared/i18n";
+import { formatNamedError, N_, tr, useLocale } from "../../shared/i18n";
 
 export const services = [
   { value: "emby", label: N_("library.emby") },
@@ -22,12 +23,55 @@ export const labels = {
   password: N_("library.password"),
 };
 
-export type LibraryItem = { id: string; title: string; folder: boolean };
+export type LibraryItem = {
+  id: string;
+  title: string;
+  folder: boolean;
+  year?: number;
+  overview?: string;
+  episode?: number;
+  season?: number;
+};
 type Page = { items: LibraryItem[]; more: boolean };
-type Directory = Page & { parent: string | null; title: string; selected: number };
+type Directory = Page & {
+  parent: string | null; title: string; selected: number;
+  status: "initial" | "ready" | "failed";
+};
 const directory = (item?: LibraryItem): Directory => ({
-  parent: item?.id ?? null, title: item?.title ?? "", items: [], more: false, selected: 0,
+  parent: item?.id ?? null, title: item?.title ?? "", items: [], more: false, selected: 0, status: "initial",
 });
+
+const MAX_SERVERS = 8;
+type Server = { id: string; kind: Kind; path: Directory[]; fromAggregate: boolean };
+type Selection = { id: string; index: number };
+
+function aggregateRoot(servers: Server[], names: string[], selection: Selection | null) {
+  // 只投影各库已加载的根目录。聚合行号既不是库内行号，也不能充当分页偏移。
+  const rows = servers.flatMap((server, i) =>
+    server.path[0].items.map((item, index) => ({ server, index, item, name: names[i] })));
+  const counts = new Map<string, number>();
+  for (const { item } of rows) counts.set(item.title, (counts.get(item.title) ?? 0) + 1);
+  const items = rows.map(({ item, name }) => (counts.get(item.title) ?? 0) > 1
+    ? { ...item, title: formatNamedError(item.title || tr("library.untitled"), name) }
+    : item);
+  const selected = selection
+    ? rows.findIndex(row => row.server.id === selection.id && row.index === selection.index)
+    : 0;
+  const root: Directory = { ...directory(), items, selected: Math.max(0, selected), status: "ready" };
+  return { root, rows };
+}
+
+// 只保留列表契约中的展示字段，旧宿主可以不返回可选元数据。
+function listItem(item: LibraryItem): LibraryItem {
+  const { id, title, folder, year, overview, episode, season } = item;
+  const hasAddress = /:\/\/|^\s*\/\//;
+  const result: LibraryItem = { id, title: hasAddress.test(title) ? "" : title, folder };
+  if (Number.isFinite(year)) result.year = year;
+  if (typeof overview === "string" && !hasAddress.test(overview)) result.overview = overview;
+  if (Number.isFinite(episode)) result.episode = episode;
+  if (Number.isFinite(season)) result.season = season;
+  return result;
+}
 
 // 原生播放器仍由 mediaTransport 按平台将本地路由交给对应的回环服务。
 export const librarySrc = (item: LibraryItem) => `${LOCAL}/seg?library=${encodeURIComponent(item.id)}`;
@@ -58,158 +102,258 @@ function release(session: string) {
 export function useLibrary(onClose: () => void) {
   const [tokenLogin, setTokenLogin] = useState(false);
   const [draft, setDraft] = useState(() => blank("emby"));
-  const [path, setPath] = useState<Directory[]>([]);
-  const [playing, setPlaying] = useState<(LibraryItem & {info: PlaybackInfo}) | null>(null);
+  const [servers, setServers] = useState<Server[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [playing, setPlaying] = useState<(LibraryItem & { info: PlaybackInfo }) | null>(null);
+  const [opening, setOpening] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"library.invalidUrl" | "library.connectFailed" | "library.listFailed" | null>(null);
-  const session = useRef("");
-  const generation = useRef(0);
-  const pending = useRef(false);
-  const current = path[path.length - 1] as Directory | undefined;
+  const [formError, setFormError] = useState<"library.invalidUrl" | "library.connectFailed" | null>(null);
+  // 界面只拿本次打开期间的序号，宿主句柄不参与展示，也不保存连接配置。
+  const serial = useRef(0);
+  const sessions = useRef(new Map<string, string>());
+  const pending = useRef<{ id: string } | null>(null);
+  const locale = useLocale();
+  const connections = useMemo(() => servers.map(({ id, kind }) => ({
+    id, name: `${tr(services.find(service => service.value === kind)!.label)} ${id}`,
+  })), [servers, locale]);
+  const active = servers.find(server => server.id === activeId);
+  const form = adding || !servers.length;
+  const aggregate = useMemo(() => !form && !activeId
+    ? aggregateRoot(servers, connections.map(connection => connection.name), selection)
+    : undefined, [form, activeId, servers, connections, selection]);
+  const current = form ? undefined : active ? active.path[active.path.length - 1] : aggregate?.root;
+  const error = form ? formError : current?.status === "failed" && !busy ? N_("library.listFailed") : null;
   const canSwitchAuth = draft.kind === "emby" || draft.kind === "jellyfin";
   const fields: LibraryField[] = draft.kind === "webdav" || (canSwitchAuth && !tokenLogin) ? ["url", "username", "password"]
     : draft.kind === "plex" ? ["url", "token"] : ["url", "userId", "token"];
 
+  // 请求对象本身就是代次；即使切出后又切回同一库，也不接收上次的结果。
+  function begin(id: string, opening = false) {
+    const request = { id };
+    setOpening(opening);
+    pending.current = request;
+    setBusy(true);
+    return request;
+  }
+
   function invalidate() {
-    generation.current++;
-    pending.current = false;
-    if (session.current) release(session.current);
-    session.current = "";
+    pending.current = null;
+    setBusy(false);
+    setOpening(false);
+  }
+
+  function clearForm(kind: Kind) {
+    setTokenLogin(false);
+    setDraft(blank(kind));
+    setFormError(null);
+  }
+
+  function releaseAll() {
+    pending.current = null;
+    sessions.current.forEach(release);
+    sessions.current.clear();
+  }
+
+  function leave() {
+    releaseAll();
+    setBusy(false);
+    setOpening(false);
+    setPlaying(null);
+    setServers([]);
+    setActiveId("");
+    setSelection(null);
+    setAdding(false);
+    clearForm("emby");
   }
 
   useLayoutEffect(() => {
-    const leave = () => {
-      invalidate();
-      setPlaying(null);
-      setPath([]);
-      setDraft(blank("emby"));
-      setBusy(false);
-      setError(null);
-    };
     window.addEventListener("pagehide", leave);
     return () => {
       window.removeEventListener("pagehide", leave);
-      invalidate();
+      releaseAll();
     };
   }, []);
 
-  function reset(kind: Kind) {
-    invalidate();
-    setTokenLogin(false);
-    setDraft(blank(kind));
-    setPath([]);
-    setPlaying(null);
-    setBusy(false);
-    setError(null);
+  function save(server: Server) {
+    setServers(prev => prev.map(entry => entry.id === server.id ? server : entry));
   }
 
-  function change(field: LibraryField, value: string) {
-    if (pending.current) return;
-    setError(null);
-    setDraft(prev => ({ ...prev, [field]: value }));
-  }
-
-  async function read(stack: Directory[]) {
+  async function read(server: Server) {
+    const session = sessions.current.get(server.id);
+    if (!session || pending.current) return;
+    const stack = server.path;
     const folder = stack[stack.length - 1];
     const offset = folder.items.length;
-    const request = ++generation.current;
-    pending.current = true;
-    setPath(stack);
-    setError(null);
-    setBusy(true);
+    const request = begin(server.id);
+    function update(next: Directory) {
+      save({ ...server, path: [...stack.slice(0, -1), next] });
+    }
     try {
-      const page = await invoke<Page>("library_list", { session: session.current, parent: folder.parent, offset });
-      if (request !== generation.current) return;
+      const page = await invoke<Page>("library_list", { session, parent: folder.parent, offset });
+      if (request !== pending.current) return;
       if (!Array.isArray(page?.items) || typeof page.more !== "boolean" || (page.more && !page.items.length)
         || !page.items.every(item => typeof item?.id === "string" && item.id.length > 0
           && typeof item.title === "string" && typeof item.folder === "boolean")) {
-        setError(N_("library.listFailed"));
+        update({ ...folder, status: "failed" });
         return;
       }
-      setPath([...stack.slice(0, -1), { ...folder, items: folder.items.concat(page.items), more: page.more }]);
+      tracePlayback("library.list", { count: page.items.length, more: page.more });
+      update({ ...folder, items: folder.items.concat(page.items.map(listItem)), more: page.more, status: "ready" });
     } catch {
-      if (request === generation.current) setError(N_("library.listFailed"));
-    } finally {
-      if (request === generation.current) {
-        pending.current = false;
-        setBusy(false);
+      if (request === pending.current) {
+        tracePlayback("library.list_failed");
+        update({ ...folder, status: "failed" });
       }
+    } finally {
+      if (request === pending.current) invalidate();
     }
   }
 
+  function switchServer(id: string) {
+    const target = servers.find(server => server.id === id);
+    if (id && (!target || !sessions.current.has(id))) return;
+    if (!form && id === activeId && !playing) return;
+    invalidate();
+    setPlaying(null);
+    setAdding(false);
+    setActiveId(id);
+    clearForm(target?.kind ?? draft.kind);
+    // 首屏被切换打断时，回到原目录重新读；已加载的页和失败重试位置保留。
+    if (target && target.path[target.path.length - 1].status === "initial") void read(target);
+  }
+
+  function addServer() {
+    if (form || sessions.current.size >= MAX_SERVERS) return;
+    invalidate();
+    setPlaying(null);
+    clearForm("emby");
+    setAdding(true);
+  }
+
+  function cancelAdd() {
+    if (adding) switchServer(activeId);
+  }
+
+  function disconnect(id: string) {
+    const handle = sessions.current.get(id);
+    if (!handle) return;
+    sessions.current.delete(id);
+    release(handle);
+    setServers(prev => prev.filter(server => server.id !== id));
+    if (pending.current?.id === id) invalidate();
+    if (selection?.id === id) {
+      setSelection(null);
+      if (!activeId) setPlaying(null);
+    }
+    if (activeId !== id) return;
+    const next = sessions.current.size === 1 ? servers.find(server => sessions.current.has(server.id)) : undefined;
+    if (adding) setActiveId(next?.id ?? "");
+    else switchServer(next?.id ?? "");
+  }
+
+  function reset(kind: Kind) {
+    // 兼容旧入口的单库断开；添加表单切换服务类型只清理本次输入。
+    if (!form && activeId) disconnect(activeId);
+    else if (form) invalidate();
+    clearForm(kind);
+  }
+
+  function change(field: LibraryField, value: string) {
+    if (!form || pending.current) return;
+    setFormError(null);
+    setDraft(prev => ({ ...prev, [field]: value }));
+  }
+
   async function connect() {
-    if (pending.current || session.current) return;
+    if (!form || pending.current || sessions.current.size >= MAX_SERVERS) return;
     const url = draft.url.trim();
     if (!validAddress(url)) {
-      setError(N_("library.invalidUrl"));
+      setFormError(N_("library.invalidUrl"));
       return;
     }
-    const request = ++generation.current;
-    pending.current = true;
-    setBusy(true);
-    setError(null);
+    const request = begin("");
+    setFormError(null);
     try {
       const config = { ...draft, url, userId: draft.userId.trim(), token: draft.token.trim() };
       const handle = await invoke<string>("library_connect", { config });
       if (typeof handle !== "string" || !handle) {
-        if (request === generation.current) setError(N_("library.connectFailed"));
+        if (request === pending.current) setFormError(N_("library.connectFailed"));
         return;
       }
-      if (request !== generation.current) {
+      if (request !== pending.current) {
         release(handle);
         return;
       }
-      session.current = handle;
-      setDraft(blank(draft.kind));
-      void read([directory()]);
+      const id = String(++serial.current);
+      const server: Server = { id, kind: draft.kind, path: [directory()], fromAggregate: false };
+      sessions.current.set(id, handle);
+      setServers(prev => [...prev, server]);
+      setActiveId(id);
+      setAdding(false);
+      clearForm(draft.kind);
+      invalidate();
+      void read(server);
     } catch {
-      if (request === generation.current) setError(N_("library.connectFailed"));
+      if (request === pending.current) setFormError(N_("library.connectFailed"));
     } finally {
-      if (request === generation.current) {
-        pending.current = false;
-        setBusy(false);
-      }
+      if (request === pending.current) invalidate();
     }
   }
 
   async function open(index: number) {
     const item = current?.items[index];
-    if (!current || !item || pending.current) return;
-    const stack = [...path.slice(0, -1), { ...current, selected: index }];
-    if (item.folder) void read([...stack, directory(item)]);
-    else {
-      setPath(stack);
-      const request = ++generation.current;
-      pending.current = true;
-      setBusy(true);
-      const info = await playbackInfo(item.id, session.current).catch(() => ({ resume: 0, chapters: [], sync: false }));
-      if (request !== generation.current) return;
-      pending.current = false;
-      setBusy(false);
-      setPlaying({ ...item, info });
+    const row = aggregate?.rows[index];
+    const server = active ?? row?.server;
+    if (!current || !item || !server || !sessions.current.has(server.id) || pending.current) return;
+    if (row) setSelection({ id: server.id, index: row.index });
+    if (item.folder) {
+      // 从聚合页进入时以所属库的根为父目录，不沿用该库上次停留的子目录。
+      const path = row ? [server.path[0]] : server.path.slice();
+      path[path.length - 1] = { ...path[path.length - 1], selected: row?.index ?? index };
+      path.push(directory(row?.item ?? item));
+      const next = { ...server, path, fromAggregate: !!row || server.fromAggregate };
+      save(next);
+      setActiveId(server.id);
+      void read(next);
+      return;
     }
+    if (active) save({ ...active, path: [...active.path.slice(0, -1), { ...current, selected: index }] });
+    const request = begin(server.id, true);
+    const info = await playbackInfo(item.id, sessions.current.get(server.id)!).catch(() => ({ resume: 0, chapters: [], sync: false }));
+    if (request !== pending.current) return;
+    invalidate();
+    tracePlayback("library.open", { sync: info.sync });
+    setPlaying({ ...item, info });
   }
 
   function back() {
     if (playing) setPlaying(null);
-    else if (path.length > 1) {
-      generation.current++;
-      pending.current = false;
-      setBusy(false);
-      setError(null);
-      setPath(path.slice(0, -1));
-    } else onClose();
+    else if (adding && servers.length) cancelAdd();
+    else if (active && active.path.length > 1) {
+      invalidate();
+      const path = active.path.slice(0, -1);
+      const toAggregate = active.fromAggregate && path.length === 1;
+      save({ ...active, path, fromAggregate: active.fromAggregate && !toAggregate });
+      if (toAggregate) setActiveId("");
+    } else {
+      leave();
+      onClose();
+    }
   }
 
   return {
+    canAdd: servers.length < MAX_SERVERS, opening,
+    connections, activeId, addServer, cancelAdd, disconnect, switchServer,
     canSwitchAuth, tokenLogin, switchAuth: () => {
-      if (!canSwitchAuth || pending.current || session.current) return;
+      if (!form || !canSwitchAuth || pending.current) return;
       setDraft({ ...blank(draft.kind), url: draft.url });
-      setError(null);
+      setFormError(null);
       setTokenLogin(!tokenLogin);
     },
     draft, fields, change, reset, connect, current, playing, busy, error, open, back,
-    loadMore: () => { if (current && !pending.current && (current.more || error)) void read(path); },
+    loadMore: () => { if (active && current && (current.more || error)) void read(active); },
   };
 }
 

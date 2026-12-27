@@ -44,7 +44,7 @@ import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
 import { cardEpisodeLabel } from "../../shared/lib/episodeDisplay";
 import { useContentPreferences } from "../../shared/model/contentPreferences";
 import { CollectionLink, CollectionLinks } from "../../shared/ui/CollectionLink";
-import { ICheck, IChevR, IClock, IHeart, ILogout, IPlayF, IRefresh, IScan, ISearch, ISettingsF, IStar, IUser, IFilter } from "../../shared/ui/icons";
+import { ILayers, ICheck, IChevR, IClock, IHeart, ILogout, IPlayF, IRefresh, IScan, ISearch, ISettingsF, IStar, IUser, IFilter } from "../../shared/ui/icons";
 import { formatI18nList, tr } from "../../shared/i18n";
 import { notifySourceChanged } from "../../shared/lib/sourceEvents";
 import { triggerHaptic } from "../../shared/lib/haptics";
@@ -52,6 +52,7 @@ import { getFullscreenElement } from "../../shared/lib/fullscreen";
 import { useTabSwipe } from "../../shared/ui/hooks/useTabSwipe";
 import { registerOverlayBack } from "../../shared/lib/back";
 
+const LibraryDialog = lazy(() => import("../library/LibraryDialog"));
 const TvQrSyncModal = lazy(() => import("../settings/TvQrSyncModal"));
 
 const FAVORITE_REFRESH_TOAST_TAG = "favorite-refresh";
@@ -107,6 +108,7 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
    * 也让快照在真实源就绪后的同一轮渲染里同步上屏（#386）。 */
   const sourceReady = sourceStateStatus !== "loading";
   const [tab, setTab] = useState<"fav" | "history">("fav");
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [favKind, setFavKind] = useState<"video" | "post">("video");
   const [favSourceFilter, setFavSourceFilter] = useState<string>("all");
@@ -2484,6 +2486,13 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
           </div>
         )}
         <div ref={pullContentRef} className="min-h-full flex flex-1 flex-col">
+        <Button className="mb-3 flex w-full shrink-0 items-center gap-3 rounded-(--r-md) bg-s1 px-4 py-3 text-left pressable"
+          onClick={() => setLibraryOpen(true)}>
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-(--r-ctl) bg-primary/10 text-primary"><ILayers size={21} /></span>
+          <span className="shrink-0 text-[15px] font-semibold text-on">{tr("library.title")}</span>
+          <span className="ml-auto truncate text-[12px] text-mut">{tr("library.services")}</span>
+          <IChevR size={15} className="shrink-0 text-mut" />
+        </Button>
         {/* 资料卡：已登录 / 未登录（桌面宽屏未登录不重复侧边栏大卡，改由页头紧凑展示） */}
         {user ? (
           compactDesktop ? (
@@ -3134,6 +3143,9 @@ function ProfileContent({ wide, active }: { wide: boolean; active: boolean }) {
         error={logoutError}
         onConfirm={confirmLogout}
       />
+      {libraryOpen && active && <Suspense fallback={<Loader label={tr("common.loading")} />}>
+        <LibraryDialog key={accountGeneration()} onClose={() => setLibraryOpen(false)} />
+      </Suspense>}
       {isMobile && scanOpen && (
         <Suspense fallback={null}>
           <TvQrSyncModal

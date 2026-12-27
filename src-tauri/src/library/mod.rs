@@ -53,6 +53,21 @@ struct LibraryItem {
     id: String,
     title: String,
     folder: bool,
+    #[serde(flatten)]
+    details: ItemDetails,
+}
+
+// 仅随本页条目返回，不参与目标去重，也不在播放租约中保留。
+#[derive(Default, Serialize)]
+struct ItemDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    year: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    episode: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    season: Option<u32>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -65,6 +80,7 @@ struct Target {
 struct Entry {
     title: String,
     target: Target,
+    details: ItemDetails,
 }
 
 struct Session {
@@ -103,7 +119,12 @@ fn opaque() -> Checked<String> {
 impl Session {
     fn publish(&mut self, rows: Vec<Entry>, more: bool) -> Checked<LibraryPage> {
         let mut items = Vec::with_capacity(rows.len());
-        for Entry { title, target } in rows {
+        for Entry {
+            title,
+            target,
+            details,
+        } in rows
+        {
             let folder = target.mime.is_none();
             let id = if let Some(id) = self.ids.get(&target) {
                 id.clone()
@@ -129,7 +150,12 @@ impl Session {
                 self.ids.insert(key, id.clone());
                 id
             };
-            items.push(LibraryItem { id, title, folder });
+            items.push(LibraryItem {
+                id,
+                title,
+                folder,
+                details,
+            });
         }
         Ok(LibraryPage { items, more })
     }

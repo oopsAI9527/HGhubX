@@ -151,6 +151,14 @@ async fn fetch(
         .send()
         .await
         .map_err(|_| ())?;
+    if (matches!(window, Window::Bytes(0, _)) || !response.status().is_success())
+        && crate::playback_log::enabled()
+    {
+        crate::playback_log::record(
+            "library.stream",
+            serde_json::json!({"status": response.status().as_u16(), "ranged": ranged}),
+        );
+    }
     let content_range = response
         .headers()
         .get(header::CONTENT_RANGE)
@@ -233,7 +241,10 @@ pub async fn serve(id: &str, range: Option<&str>) -> Response<MediaBody> {
             if cancel.has_changed().is_err() {
                 return respond_error(404, failed());
             }
-            result.unwrap_or_else(|_| respond_error(502, failed()))
+            result.unwrap_or_else(|_| {
+                crate::playback_log::record("library.stream_failed", serde_json::json!({"status":502}));
+                respond_error(502, failed())
+            })
         }
     }
 }

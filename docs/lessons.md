@@ -280,6 +280,7 @@
 | 2026-12-27 | 直放出帧 | 部分设备时间推进且有声但无画面 | 设备的网页解码能力不同，播放事件并不代表已有视频帧 | 结合前台连续走时、视频尺寸和帧计数判断；切换保留暂停意图，避免双音轨 | `src/features/playback/native/engine.ts`；常驻回归待核实 |
 | 2026-12-27 | 直放轨道和续播 | 选轨失败可能误停播放，快速重开可能读到旧进度 | 播放与选轨共用失败路径，退出回传异步执行 | 区分菜单与解码错误，按文件串行化回传与下次读取 | `src/features/playback/native/transport.ts`、`src/features/library/progress.ts`；常驻回归待核实 |
 | 2026-12-27 | 直放续播与断开 | 直放从头开始，快速断开时最后一次进度可能丢失 | 起点只传给分片引擎，断开会取消待写请求 | 直放元数据就绪后定位一次，撤销会话前有界等待本库写队列 | `src/features/playback/VideoSurface.tsx`、`src/features/library/progress.ts` |
+| 2026-12-28 | 媒体库浏览 | 能连接但部分影片不显示或点不开 | 将可选类型字段当作必填且只检查首个版本 | 缺失字段才按类型推断，逐版本选取容器和标识，登录、取流和出帧分别验收 | src-tauri/src/library/catalog.rs、src/features/library/useLibrary.ts |
 
 新回归的追加方式：
 

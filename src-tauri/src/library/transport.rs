@@ -63,6 +63,14 @@ fn required(value: Option<String>) -> Checked<String> {
         .ok_or(())
 }
 
+fn auth_header(kind: Kind) -> &'static str {
+    if kind == Kind::Emby {
+        "x-emby-authorization"
+    } else {
+        "authorization"
+    }
+}
+
 fn auth(config: LibraryConfig, device: &str) -> Checked<(HeaderMap, Option<String>, String)> {
     let mut headers = HeaderMap::new();
     let version = env!("CARGO_PKG_VERSION");
@@ -106,7 +114,7 @@ fn auth(config: LibraryConfig, device: &str) -> Checked<(HeaderMap, Option<Strin
                 }
                 format!(r#"MediaBrowser {client}, Token="{token}""#)
             };
-            headers.insert(header::AUTHORIZATION, sensitive(&value)?);
+            headers.insert(auth_header(config.kind), sensitive(&value)?);
             user = Some(id);
             token
         }
@@ -166,14 +174,14 @@ impl Server {
             } else {
                 "MediaBrowser"
             };
-            let auth_header = format!(
+            let login_header = format!(
                 r#"{scheme} Client="HGhubX", Device="HGhubX", DeviceId="{device}", Version="{}""#,
                 env!("CARGO_PKG_VERSION")
             );
             let target = base.join("Users/AuthenticateByName").map_err(|_| ())?;
             let response = client
                 .post(target)
-                .header(header::AUTHORIZATION, sensitive(&auth_header)?)
+                .header(auth_header(kind), sensitive(&login_header)?)
                 .header(header::ACCEPT, "application/json")
                 .header(header::ACCEPT_ENCODING, "identity")
                 .header(header::CONTENT_TYPE, "application/json")
