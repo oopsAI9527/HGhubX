@@ -1,5 +1,8 @@
 import type { TvSyncHistoryItem } from "../api/api";
-import { STORAGE_KEYS } from "../storage/storage";
+import {
+  groupIdsOf, normalizeSourceAlias, organizationEntry, readSourceOrganization, updateSourceOrganization,
+  SOURCE_GROUP_NAME_LIMIT, SOURCE_NOTE_LIMIT, type SourceOrganization,
+} from "../model/sourceOrganization";
 import type { LanSourceLibraryBucket, LanSourceOrgEntry } from "./types";
 
 export const MAX_LAN_HISTORY_ITEMS = 5000;
@@ -7,9 +10,6 @@ export const HISTORY_ZERO_GUARD_WINDOW_MS = 300_000;
 export const MAX_BLOCKED_TAGS = 200;
 export const MAX_PINNED_TAGS = 24;
 export const MAX_TAG_LENGTH = 64;
-const SOURCE_ALIAS_LIMIT = 40;
-const SOURCE_NOTE_LIMIT = 240;
-const SOURCE_GROUP_NAME_LIMIT = 32;
 
 const isValidId = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -298,11 +298,7 @@ export function mergeContentTagLists<
   };
 }
 
-function normalizeOrgAlias(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, SOURCE_ALIAS_LIMIT);
-  return trimmed || null;
-}
+const groupKey = (name: string) => name.normalize("NFKC").toLowerCase();
 
 function normalizeOrgGroup(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -316,26 +312,42 @@ function normalizeOrgNote(value: unknown): string | null {
   return trimmed || null;
 }
 
+function groupNames(entry: LanSourceOrgEntry): readonly string[] {
+  return entry.groups ?? (entry.group ? [entry.group] : []);
+}
+
+function wireGroups(names: readonly unknown[]): Pick<LanSourceOrgEntry, "group" | "groups"> {
+  const groups: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of names) {
+    const name = normalizeOrgGroup(raw);
+    if (!name) continue;
+    const key = groupKey(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    groups.push(name);
+  }
+  if (!groups.length) return {};
+  return groups.length === 1 ? { group: groups[0] } : { group: groups[0], groups };
+}
+
 function normalizeOrgEntry(entry: LanSourceOrgEntry | null | undefined): LanSourceOrgEntry | null {
   if (!entry || typeof entry !== "object") return null;
-  const alias = normalizeOrgAlias(entry.alias);
-  const group = normalizeOrgGroup(entry.group);
+  const alias = typeof entry.alias === "string" ? normalizeSourceAlias(entry.alias) : "";
+  const membership = wireGroups([entry.group, ...(Array.isArray(entry.groups) ? entry.groups : [])]);
   const note = normalizeOrgNote(entry.note);
   const pinned = entry.pinned === true;
-  if (!alias && !group && !note && !pinned) return null;
+  if (!alias && !membership.group && !note && !pinned) return null;
   return {
     ...(alias ? { alias } : {}),
-    ...(group ? { group } : {}),
+    ...membership,
     ...(note ? { note } : {}),
     ...(pinned ? { pinned: true } : {}),
   };
 }
 
-/**
- * Non-destructive merge of source organization metadata (`alias` / `group` / `note` / `pinned`) per `sourceId`.
- * Local non-empty `alias`/`group`/`note` wins; incoming fills missing fields; `pinned` uses logical OR.
- * When `installedSourceIds` is provided, incoming entries for uninstalled sources are ignored.
- */
+/** Local aliases and notes win. Legacy single-group conflicts keep the local choice;
+ * multi-group peers union by normalized display name, in local order first. */
 export function mergeSourceOrganization(
   local: Readonly<Record<string, LanSourceOrgEntry>>,
   incoming?: Readonly<Record<string, LanSourceOrgEntry>> | null,
@@ -364,35 +376,21 @@ export function mergeSourceOrganization(
       continue;
     }
     const alias = cur.alias || inc.alias || undefined;
-    const group = cur.group || inc.group || undefined;
+    const membership = cur.groups || inc.groups
+      ? wireGroups([...groupNames(cur), ...groupNames(inc)])
+      : wireGroups([cur.group || inc.group]);
     const note = cur.note || inc.note || undefined;
     const pinned = cur.pinned === true || inc.pinned === true;
-    const merged: LanSourceOrgEntry = {
+    result[sid] = {
       ...(alias ? { alias } : {}),
-      ...(group ? { group } : {}),
+      ...membership,
       ...(note ? { note } : {}),
       ...(pinned ? { pinned: true } : {}),
     };
-    if (merged.alias || merged.group || merged.note || merged.pinned) {
-      result[sid] = merged;
-    }
   }
 
   return result;
 }
-
-type StoredSourceOrgGroup = { id: string; name: string };
-type StoredSourceOrgEntry = { pinned: boolean; archived?: boolean; alias?: string; note: string; groupId: string | null };
-type StoredSourceOrg = {
-  version: 1;
-  groups: StoredSourceOrgGroup[];
-  entries: Record<string, StoredSourceOrgEntry>;
-};
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === "object" && !Array.isArray(v);
-
-const groupKey = (name: string) => name.normalize("NFKC").toLowerCase();
 
 function makeGroupId(existingIds: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -410,90 +408,18 @@ function makeGroupId(existingIds: ReadonlySet<string>): string {
   return `group-${Date.now().toString(16).padStart(16, "0").slice(-16)}`;
 }
 
-function readStoredSourceOrganization(): StoredSourceOrg | null {
-  if (typeof localStorage === "undefined") return null;
-  let raw: string | null;
-  try {
-    raw = localStorage.getItem(STORAGE_KEYS.sourceOrganization);
-  } catch {
-    return null;
-  }
-  if (raw === null) return { version: 1, groups: [], entries: {} };
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.groups) || !isRecord(value.entries)) {
-      return null;
-    }
-    const groups: StoredSourceOrgGroup[] = [];
-    const ids = new Set<string>();
-    for (const g of value.groups as unknown[]) {
-      if (
-        !isRecord(g) ||
-        typeof g.id !== "string" ||
-        !/^group-[0-9a-f]{16}$/.test(g.id) ||
-        ids.has(g.id) ||
-        typeof g.name !== "string" ||
-        !g.name.trim() ||
-        g.name.length > SOURCE_GROUP_NAME_LIMIT
-      ) {
-        return null;
-      }
-      ids.add(g.id);
-      groups.push({ id: g.id, name: g.name });
-    }
-    const entries: Record<string, StoredSourceOrgEntry> = {};
-    for (const [id, entry] of Object.entries(value.entries)) {
-      const validAlias =
-        isRecord(entry) &&
-        (entry.alias === undefined || (typeof entry.alias === "string" && entry.alias.length <= SOURCE_ALIAS_LIMIT));
-      const validArchived =
-        isRecord(entry) &&
-        (entry.archived === undefined || typeof entry.archived === "boolean");
-      if (
-        !id ||
-        !isRecord(entry) ||
-        !validAlias ||
-        !validArchived ||
-        typeof entry.pinned !== "boolean" ||
-        typeof entry.note !== "string" ||
-        entry.note.length > SOURCE_NOTE_LIMIT ||
-        !(entry.groupId === null || (typeof entry.groupId === "string" && ids.has(entry.groupId)))
-      ) {
-        return null;
-      }
-      const alias = normalizeOrgAlias(entry.alias);
-      entries[id] = {
-        pinned: entry.pinned,
-        ...(entry.archived ? { archived: true } : {}),
-        ...(alias ? { alias } : {}),
-        note: entry.note,
-        groupId: entry.groupId,
-      };
-    }
-    return { version: 1, groups, entries };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Read `hghubx_source_organization_v1` as a wire-friendly `Record<sourceId, LanSourceOrgEntry>`.
- * Returns `{}` on missing/unavailable/corrupt storage without modifying stored data.
- */
-export function exportSourceOrganizationMap(
+function organizationMap(
+  state: SourceOrganization,
   installedSourceIds?: Iterable<string>,
 ): Record<string, LanSourceOrgEntry> {
-  const stored = readStoredSourceOrganization();
-  if (!stored) return {};
   const allowed = installedSourceIds ? new Set(installedSourceIds) : null;
-  const groupNameById = new Map(stored.groups.map((g) => [g.id, g.name]));
+  const names = new Map(state.groups.map(group => [group.id, group.name]));
   const out: Record<string, LanSourceOrgEntry> = {};
-  for (const [sid, entry] of Object.entries(stored.entries)) {
+  for (const [sid, entry] of state.entries) {
     if (allowed && !allowed.has(sid)) continue;
-    const group = entry.groupId ? groupNameById.get(entry.groupId) ?? null : null;
     const norm = normalizeOrgEntry({
-      alias: entry.alias ?? null,
-      group,
+      alias: entry.alias,
+      groups: groupIdsOf(entry).map(id => names.get(id)!),
       note: entry.note,
       pinned: entry.pinned,
     });
@@ -502,83 +428,62 @@ export function exportSourceOrganizationMap(
   return out;
 }
 
-/**
- * Non-destructively merge incoming source organization metadata into `hghubx_source_organization_v1`.
- * Preserves existing groups/entries and never overwrites corrupt storage (Invariant 5).
- */
+export function exportSourceOrganizationMap(
+  installedSourceIds?: Iterable<string>,
+): Record<string, LanSourceOrgEntry> {
+  try {
+    return organizationMap(readSourceOrganization(), installedSourceIds);
+  } catch {
+    return {};
+  }
+}
+
+/** Reuse the local v1 codec: corrupt snapshots are never overwritten, and archived
+ * or unrelated entries don't have to survive a round trip through the wire format. */
 export function applyIncomingSourceOrganization(
   incoming?: Readonly<Record<string, LanSourceOrgEntry>> | null,
   installedSourceIds?: Iterable<string>,
 ): boolean {
   if (!incoming || typeof incoming !== "object" || !Object.keys(incoming).length) return false;
-  const stored = readStoredSourceOrganization();
-  if (!stored) return false;
-
-  const groupNameById = new Map(stored.groups.map((g) => [g.id, g.name]));
-  const localMap: Record<string, LanSourceOrgEntry> = {};
-  for (const [sid, entry] of Object.entries(stored.entries)) {
-    const group = entry.groupId ? groupNameById.get(entry.groupId) ?? null : null;
-    const norm = normalizeOrgEntry({
-      alias: entry.alias ?? null,
-      group,
-      note: entry.note,
-      pinned: entry.pinned,
-    });
-    if (norm) localMap[sid] = norm;
-  }
-
-  const mergedMap = mergeSourceOrganization(localMap, incoming, installedSourceIds);
-  const nextGroups = [...stored.groups];
-  const groupIdByKey = new Map(nextGroups.map((g) => [groupKey(g.name), g.id]));
-  const usedIds = new Set(nextGroups.map((g) => g.id));
-  const nextEntries: Record<string, StoredSourceOrgEntry> = {};
-
-  for (const [sid, entry] of Object.entries(mergedMap)) {
-    let groupId: string | null = null;
-    if (entry.group) {
-      const key = groupKey(entry.group);
-      const existingId = groupIdByKey.get(key);
-      if (existingId) {
-        groupId = existingId;
-      } else {
-        const newId = makeGroupId(usedIds);
-        usedIds.add(newId);
-        groupIdByKey.set(key, newId);
-        nextGroups.push({ id: newId, name: entry.group });
-        groupId = newId;
-      }
-    }
-    const alias = normalizeOrgAlias(entry.alias);
-    const note = entry.note ?? "";
-    const pinned = entry.pinned === true;
-    const archived = stored.entries[sid]?.archived === true;
-    if (pinned || archived || alias || note || groupId !== null) {
-      nextEntries[sid] = {
-        pinned,
-        ...(archived ? { archived: true } : {}),
-        ...(alias ? { alias } : {}),
-        note,
-        groupId,
-      };
-    }
-  }
-  for (const [sid, existing] of Object.entries(stored.entries)) {
-    if (!(sid in nextEntries) && existing.archived) {
-      nextEntries[sid] = { pinned: false, archived: true, note: "", groupId: null };
-    }
-  }
-
-  const prevJson = JSON.stringify(stored);
-  const nextObj: StoredSourceOrg = { version: 1, groups: nextGroups, entries: nextEntries };
-  const nextJson = JSON.stringify(nextObj);
-  if (prevJson === nextJson) return false;
-
   try {
-    localStorage.setItem(STORAGE_KEYS.sourceOrganization, nextJson);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("hg:source-org-changed"));
-    }
-    return true;
+    let changed = false;
+    updateSourceOrganization(state => {
+      const selected = mergeSourceOrganization({}, incoming, installedSourceIds);
+      const localMap = organizationMap(state, Object.keys(selected));
+      const merged = mergeSourceOrganization(localMap, selected);
+      const groups = [...state.groups];
+      const byName = new Map(groups.map(group => [groupKey(normalizeOrgGroup(group.name)!), group.id]));
+      const usedIds = new Set(groups.map(group => group.id));
+      const entries = new Map(state.entries);
+      for (const [sid, remote] of Object.entries(merged)) {
+        const local = organizationEntry(state, sid);
+        const previous = groupIdsOf(local);
+        const ids = new Set(previous);
+        for (const name of groupNames(remote)) {
+          const key = groupKey(name);
+          let id = byName.get(key);
+          if (!id) {
+            id = makeGroupId(usedIds);
+            usedIds.add(id);
+            byName.set(key, id);
+            groups.push({ id, name });
+          }
+          ids.add(id);
+        }
+        const alias = local.alias || remote.alias || "";
+        const note = local.note || remote.note || "";
+        const pinned = local.pinned || remote.pinned === true;
+        if (ids.size === previous.length && alias === local.alias && note === local.note && pinned === local.pinned) continue;
+        const groupIds = [...ids];
+        entries.set(sid, {
+          ...local, alias, note, pinned, groupId: groupIds[0] ?? null,
+          ...(groupIds.length > 1 ? { groupIds } : {}),
+        });
+        changed = true;
+      }
+      return changed ? { groups, entries } : state;
+    });
+    return changed;
   } catch {
     return false;
   }

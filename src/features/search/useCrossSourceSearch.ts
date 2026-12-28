@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { api, type InstalledSourceSummary } from "../../shared/api/api";
 import { resolveCardKind } from "../../shared/api/cardKind";
 import type { Post, VideoCard } from "../../shared/api/types";
-import { organizationEntry, sourceDisplayName, type SourceOrganization } from "../../shared/model/sourceOrganization";
+import { groupIdsOf, organizationEntry, sourceDisplayName, type SourceOrganization } from "../../shared/model/sourceOrganization";
 
 export type CrossSearchScope = "current" | "frequent" | "pinned" | string;
 
@@ -98,7 +98,7 @@ export function resolveCrossSearchTargets(
   }
   if (scope.startsWith("group-")) {
     for (const src of eligible) {
-      if (organizationEntry(organization, src.id).groupId === scope) add(src);
+      if (groupIdsOf(organizationEntry(organization, src.id)).includes(scope)) add(src);
     }
     return picked;
   }

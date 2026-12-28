@@ -39,6 +39,12 @@ import {
 import { Button } from "../shared/ui/ios/controls";
 import { DialogHeader, Modal, Sheet } from "../shared/ui/ui";
 import SourceCheckbox from "../features/settings/SourceCheckbox";
+import {
+  assignImportGroups,
+  EMPTY_GROUP_SELECTION,
+  type GroupSelection,
+  SourceGroupPicker,
+} from "../features/settings/SourceGroupPicker";
 import "./source-import-preview.css";
 
 const SubscriptionPicker = lazy(() => import("../features/settings/SubscriptionPicker"));
@@ -185,7 +191,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
   useLocale();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const [showImporting, setShowImporting] = useState(false);
+  const [groupSelection, setGroupSelection] = useState<GroupSelection>(EMPTY_GROUP_SELECTION);
   const [error, setError] = useState("");
   const [subscription, setSubscription] = useState<SubscriptionPreview | null>(null);
 
@@ -197,7 +203,6 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
   const busyRef = useRef(false);
-  const autoStartedRef = useRef(false);
   const mountedRef = useRef(true);
   const previewReqRef = useRef(0);
   const activePreviewIdRef = useRef<string | null>(null);
@@ -213,7 +218,6 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
     : file.error === "invalid_json" ? tr("app.theFileIsNotAValid")
     : tr("app.failedToReadFile");
   const canImportFile = Boolean(file && !readError && (file.hasPayload || input));
-  const autoFile = canImportFile;
 
   const discardStagedPreview = useCallback((id?: string | null) => {
     const target = id ?? activePreviewIdRef.current;
@@ -234,7 +238,9 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
   }, [discardStagedPreview]);
 
   const close = useCallback(() => {
+    previewReqRef.current += 1;
     discardStagedPreview();
+    setGroupSelection(EMPTY_GROUP_SELECTION);
     setSubscription(null);
     setError("");
     setPreviewError("");
@@ -249,6 +255,8 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
     setPreviewError("");
     setError("");
     setPreview(null);
+    setGroupSelection(EMPTY_GROUP_SELECTION);
+    setSelectedIds(new Set());
     try {
       const res = await api.sourcePreviewImport(input);
       if (!mountedRef.current || previewReqRef.current !== reqId) {
@@ -281,7 +289,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
     void loadPreview();
   }, [isDeepLink, loadPreview]);
 
-  const handleResolveOutcome = useCallback((res: SourceResolveResult) => {
+  const handleResolveOutcome = (res: SourceResolveResult) => {
     if (res.kind === "subscription") {
       setSubscription(res.preview);
       return;
@@ -298,26 +306,28 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
         setError(failedNote || tr("common.failed"));
         return;
       }
+      const groupWarning = assignImportGroups(res.imported.map((source) => source.id), groupSelection);
       activePreviewIdRef.current = null;
       close();
       notifySourceChanged();
       toast(
-        res.failed.length > 0
+        groupWarning || (res.failed.length > 0
           ? tr("app.importedVideoSourcesFailed", res.imported.length, res.failed.length)
-          : tr("app.importedVideoSources", res.imported.length),
-        res.failed.length > 0 ? "info" : "ok",
+          : tr("app.importedVideoSources", res.imported.length)),
+        groupWarning || res.failed.length > 0 ? "info" : "ok",
       );
       onImported();
       return;
     }
+    const groupWarning = assignImportGroups([res.summary.id], groupSelection);
     activePreviewIdRef.current = null;
     close();
     notifySourceChanged();
-    toast(tr("common.importedV", res.summary.name, res.summary.version), "ok");
+    toast(groupWarning || tr("common.importedV", res.summary.name, res.summary.version), groupWarning ? "info" : "ok");
     onImported();
-  }, [close, toast, onImported]);
+  };
 
-  const confirmImport = useCallback(async () => {
+  const confirmImport = async () => {
     if (busyRef.current || readError) return;
     if (file) {
       if (!file.hasPayload && !input) return;
@@ -328,7 +338,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
         const res = file.hasPayload
           ? await api.sourceResolveFileImport(file.id, true)
           : await api.sourceResolveImport(input, true);
-        handleResolveOutcome(res);
+        if (mountedRef.current) handleResolveOutcome(res);
       } catch (e) {
         setError(formatSourceImportError(e).message);
       } finally {
@@ -338,7 +348,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
       return;
     }
 
-    if (!preview || preview.kind === "subscription") return;
+    if (!preview || preview.kind === "subscription" || preview.previewId !== activePreviewIdRef.current) return;
     const ids = preview.kind === "bundle" ? Array.from(selectedIds) : null;
     if (preview.kind === "bundle" && (!ids || ids.length === 0)) return;
     busyRef.current = true;
@@ -346,10 +356,13 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
     setError("");
     try {
       const res = await api.sourceCommitPreview(preview.previewId, ids, true);
+      if (!mountedRef.current || activePreviewIdRef.current !== preview.previewId) return;
       handleResolveOutcome(res);
     } catch (e) {
+      if (!mountedRef.current || activePreviewIdRef.current !== preview.previewId) return;
       if (isPreviewExpiredError(e)) {
         activePreviewIdRef.current = null;
+        setGroupSelection(EMPTY_GROUP_SELECTION);
         setPreview(null);
         setPreviewError(formatSourceImportError(e).message);
       } else {
@@ -359,22 +372,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
       busyRef.current = false;
       setBusy(false);
     }
-  }, [readError, file, input, preview, selectedIds, handleResolveOutcome]);
-
-  useEffect(() => {
-    if (!autoFile || autoStartedRef.current) return;
-    autoStartedRef.current = true;
-    void confirmImport();
-  }, [autoFile, confirmImport]);
-
-  useEffect(() => {
-    if (!autoFile || !busy || subscription || error) {
-      setShowImporting(false);
-      return undefined;
-    }
-    const timer = window.setTimeout(() => setShowImporting(true), 200);
-    return () => window.clearTimeout(timer);
-  }, [autoFile, busy, subscription, error]);
+  };
 
   const confirmSubscription = async (items: SubscriptionSiteInput[]) => {
     if (busyRef.current || !items.length) return;
@@ -383,6 +381,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
     setError("");
     try {
       const res = await api.sourceImportSubscription(items, true);
+      if (!mountedRef.current) return;
       if (!res.imported.length) {
         setError(res.failed.length > 0
           ? tr(
@@ -393,13 +392,14 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
           : tr("common.failed"));
         return;
       }
+      const groupWarning = assignImportGroups(res.imported.map((source) => source.id), groupSelection);
       close();
       notifySourceChanged();
       toast(
-        res.failed.length > 0
+        groupWarning || (res.failed.length > 0
           ? tr("app.importedVideoSourcesFailed", res.imported.length, res.failed.length)
-          : tr("app.importedVideoSources", res.imported.length),
-        res.failed.length > 0 ? "info" : "ok",
+          : tr("app.importedVideoSources", res.imported.length)),
+        groupWarning || res.failed.length > 0 ? "info" : "ok",
       );
       onImported();
     } catch (e) {
@@ -410,25 +410,30 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
     }
   };
 
-  if (autoFile && !subscription && !error && !showImporting) return null;
-
   const handleClose = () => {
-    if (!busy) close();
+    if (!busyRef.current) close();
   };
+
+  const groupPicker = (
+    <div className="min-w-0 shrink-0">
+      <SourceGroupPicker value={groupSelection} onChange={setGroupSelection} disabled={busy} />
+    </div>
+  );
 
   // External file import & subscription picker retain their existing compact Modal flow.
   if (file || subscription) {
     return (
       <Modal open onClose={handleClose} label={tr("common.importSource")} width={subscription ? 480 : 420} dismissible={!busy}>
         {subscription ? (
-          <div className="p-4 space-y-3">
+          <div className="min-w-0 min-h-0 scroll-y p-4 space-y-3">
             {error && <p role="alert" className="text-[12px] text-danger break-words">{error}</p>}
             <LiveSourceTransferProgress kind="import" active={busy} />
+            {groupPicker}
             <Suspense fallback={null}>
               <SubscriptionPicker
                 preview={subscription}
                 busy={busy}
-                onCancel={close}
+                onCancel={handleClose}
                 onConfirm={confirmSubscription}
               />
             </Suspense>
@@ -436,15 +441,16 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
         ) : (
           <>
             <DialogHeader title={tr("common.importSource")} onClose={handleClose} closeDisabled={busy} />
-            <div className="p-5 pt-4 space-y-3">
+            <div className="min-w-0 min-h-0 scroll-y p-5 pt-4 space-y-3">
               <div className="select-text p-2.5 rounded-(--r-sm) bg-s3 text-[12px] text-on font-mono break-all max-h-28 overflow-y-auto">
                 {file ? file.name : input}
               </div>
               {readError && <p role="alert" className="text-[12px] text-danger break-words">{readError}</p>}
+              {canImportFile && groupPicker}
               {error && <p role="alert" className="text-[12px] text-danger break-words">{error}</p>}
               <LiveSourceTransferProgress kind="import" active={busy} />
               <div className="flex gap-2 pt-1">
-                <Button variant="secondary" disabled={busy} onClick={close} className="flex-1 h-9 rounded-(--r-ctl) text-[13px] pressable">
+                <Button variant="secondary" disabled={busy} onClick={handleClose} className="flex-1 h-9 rounded-(--r-ctl) text-[13px] pressable">
                   {tr("common.close")}
                 </Button>
                 {canImportFile && (
@@ -454,7 +460,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
                         <SourceTransferSpinner size="sm" tone="on-primary" />
                         <span>{tr("common.importing")}</span>
                       </span>
-                    ) : tr("common.retry")}
+                    ) : error ? tr("common.retry") : tr("common.import")}
                   </Button>
                 )}
               </div>
@@ -665,6 +671,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
                   <span>{error}</span>
                 </div>
               )}
+              {groupPicker}
               <SinglePreviewDetails item={item} input={input} toast={toast} />
             </div>
 
@@ -749,6 +756,7 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
               </div>
             )}
 
+            {groupPicker}
             <div className="hg-imp-bundle-bar">
               <span className="hg-imp-bundle-count hg-imp-tnum">
                 {tr("source.previewSelectedCount", selectedCount, bundleSummary.total)}
@@ -877,6 +885,6 @@ export default function SourceImportPrompt({ input, file, onClose, onImported }:
   );
 
   return isMobile
-    ? <Sheet label={tr("common.importSource")} open onClose={handleClose} dismissible={!busy}>{dialogBody}</Sheet>
+    ? <Sheet label={tr("common.importSource")} open onClose={handleClose} dismissible={!busy} avoidNativeKeyboard>{dialogBody}</Sheet>
     : <Modal label={tr("common.importSource")} open onClose={handleClose} width={dialogWidth} dismissible={!busy}>{dialogBody}</Modal>;
 }

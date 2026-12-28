@@ -10,13 +10,13 @@ import { SourceIconBadge } from "../../shared/ui/SourceIconBadge";
 import { DialogHeader, Modal, Sheet } from "../../shared/ui/ui";
 import { primeCachedSourceIcons } from "../../shared/model/sourceIcons";
 import { ICheck, ILink, IPin } from "../../shared/ui/icons";
-import { tr } from "../../shared/i18n";
+import { formatI18nList, tr } from "../../shared/i18n";
 import { isDemoOfflineSource } from "../../shared/lib/demoSource";
 import { applySourceCatalogChange, extractSourceChangedSnapshot, mergeSourceCatalogSnapshot, notifySourceChanged, SOURCE_CATALOG_CHANGED_EVENT } from "../../shared/lib/sourceEvents";
 import { readRecentSourceIds, RECENT_SOURCES_CHANGED_EVENT, STORAGE_KEYS } from "../../shared/storage/storage";
 import {
-  EMPTY_ORGANIZATION, filterOrganizedSources, organizationEntry, readSourceOrganization, sourceDisplayName,
-} from "./sourceOrganization";
+  EMPTY_ORGANIZATION, filterOrganizedSources, groupIdsOf, organizationEntry, readSourceOrganization, sourceDisplayName,
+} from "../../shared/model/sourceOrganization";
 import { readSourceChecks, sourceCheckFor, type SourceCheckSnapshot } from "./useSourceChecks";
 
 function IShield({ size = 15 }: { size?: number }) {
@@ -153,12 +153,13 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
   useEffect(() => {
     if (open && installed.length > 0) primeCachedSourceIcons(installed);
   }, [open, installed]);
-  const showDiscovery = installed.length > 6;
-  const activeGroupFilter =
-    showDiscovery && groupFilter !== "all" && organization.groups.some((group) => group.id === groupFilter)
-      ? groupFilter
-      : "all";
-  // 打开时把筛选默认设为当前启用源所属分组（该源未归组或尚未建分组时保持「全部」）；
+  const showDiscovery = installed.length > 6 || (installed.length > 0 && organization.groups.length > 0);
+  const groupNames = useMemo(
+    () => new Map(organization.groups.map((group) => [group.id, group.name])),
+    [organization.groups],
+  );
+  const activeGroupFilter = showDiscovery && groupNames.has(groupFilter) ? groupFilter : "all";
+  // 打开时默认选中当前启用源的首个有效分组，没有则保持「全部」；
   // 每次打开只应用一次，之后用户手动切换不再被覆盖，关闭重开时按当时的启用源重算。
   useLayoutEffect(() => {
     if (!open || groupDefaultAppliedRef.current) return;
@@ -166,9 +167,9 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
     const active = installed.find((src) => src.active);
     if (!active) return;
     groupDefaultAppliedRef.current = true;
-    const groupId = organizationEntry(organization, active.id).groupId;
-    setGroupFilter(groupId && organization.groups.some((group) => group.id === groupId) ? groupId : "all");
-  }, [open, showDiscovery, installed, organization]);
+    const groupIds = groupIdsOf(organizationEntry(organization, active.id));
+    setGroupFilter(groupIds.find((id) => groupNames.has(id)) ?? "all");
+  }, [open, showDiscovery, installed, organization, groupNames]);
   // 选中的分组胶囊自动滚到可视中间，靠后的分组不必手动滑去找。
   useLayoutEffect(() => {
     if (!open || !showDiscovery) return;
@@ -176,10 +177,6 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
     pill?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [open, showDiscovery, activeGroupFilter]);
   const effectiveQuery = showDiscovery ? query : "";
-  const groupNames = useMemo(
-    () => new Map(organization.groups.map((group) => [group.id, group.name])),
-    [organization.groups],
-  );
   const archivedCount = useMemo(
     () => installed.filter((src) => organizationEntry(organization, src.id).archived && !src.active).length,
     [installed, organization],
@@ -350,7 +347,7 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
                       ref={groupBarRef}
                       role="group"
                       aria-label={tr("settings.filterByGroup")}
-                      className={isMobile ? "flex items-center gap-2 overflow-x-auto pb-0.5" : "flex flex-wrap items-center gap-1.5"}
+                      className={isMobile ? "flex items-center gap-2 overflow-x-auto pb-0.5" : "flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto"}
                     >
                       <Button
                         type="button"
@@ -368,15 +365,16 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
                         <Button
                           key={group.id}
                           type="button"
+                          title={group.name}
                           aria-pressed={activeGroupFilter === group.id}
                           onClick={() => setGroupFilter(group.id)}
                           className={
                             isMobile
-                              ? "ios-filter-pill is-toolbar-action min-h-11 shrink-0 whitespace-nowrap max-w-[180px] truncate"
-                              : "ios-filter-pill !min-h-8 !px-3 !py-1 !text-[12px] shrink-0 whitespace-nowrap max-w-[180px] truncate"
+                              ? "ios-filter-pill is-toolbar-action min-h-11 shrink-0 max-w-full"
+                              : "ios-filter-pill !min-h-8 !px-3 !py-1 !text-[12px] shrink-0 max-w-full"
                           }
                         >
-                          {group.name}
+                          <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{group.name}</span>
                         </Button>
                       ))}
                     </div>
@@ -415,7 +413,7 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
                 const entry = organizationEntry(organization, src.id);
                 const displayName = sourceDisplayName(src, organization);
                 const origName = entry.alias && entry.alias !== src.name ? src.name : "";
-                const groupName = entry.groupId ? groupNames.get(entry.groupId) : undefined;
+                const groupLabel = formatI18nList(groupIdsOf(entry).map((id) => groupNames.get(id) ?? ""));
                 const checkResult = sourceCheckFor(checks, src);
                 const healthLabel = checkResult
                   ? checkResult.result === "passed"
@@ -477,9 +475,13 @@ export default function SourceQuickSwitcher({ open, onClose, onManage }: {
                           <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-s3 text-[10px] font-medium text-mut">{tr("common.demo")}</span>
                         )}
                       </div>
-                      {(groupName || origName || entry.note) && (
-                        <div className="flex items-center gap-1.5 min-w-0 text-[12px] text-mut">
-                          {groupName && <span className="shrink-0 px-1.5 py-px rounded-md bg-s3 text-[11px]">{groupName}</span>}
+                      {(groupLabel || origName || entry.note) && (
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0 text-[12px] text-mut">
+                          {groupLabel && (
+                            <span className="min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere] px-1.5 py-px rounded-md bg-s3 text-[11px]">
+                              {groupLabel}
+                            </span>
+                          )}
                           {origName && <span className="shrink-0 truncate max-w-[45%]">{origName}</span>}
                           {entry.note && <span className="truncate">{entry.note}</span>}
                         </div>

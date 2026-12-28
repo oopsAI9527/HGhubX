@@ -244,6 +244,8 @@ pub struct LanSourceOrgEntry {
     pub alias: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -674,12 +676,22 @@ pub(crate) fn sanitize_lan_sync_payload(
             if !is_safe_id(&sid) {
                 continue;
             }
+            let mut seen = HashSet::new();
+            let groups: Vec<_> = entry
+                .group
+                .into_iter()
+                .chain(entry.groups)
+                .filter_map(|name| clean_short_text(&name, 32))
+                .filter(|name| seen.insert(name.to_lowercase()))
+                .take(MAX_SYNC_ITEMS)
+                .collect();
             out.insert(
                 sid,
                 LanSourceOrgEntry {
                     alias: entry.alias.as_deref().and_then(|s| clean_short_text(s, 40)),
-                    group: entry.group.as_deref().and_then(|s| clean_short_text(s, 40)),
-                    note: entry.note.as_deref().and_then(|s| clean_short_text(s, 200)),
+                    group: groups.first().cloned(),
+                    groups: if groups.len() > 1 { groups } else { Vec::new() },
+                    note: entry.note.as_deref().and_then(|s| clean_short_text(s, 240)),
                     pinned: entry.pinned,
                 },
             );

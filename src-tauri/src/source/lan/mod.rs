@@ -3230,6 +3230,7 @@ mod tests {
             LanSourceOrgEntry {
                 alias: Some("我的主源".into()),
                 group: Some("常用".into()),
+                groups: Vec::new(),
                 note: Some("备注".into()),
                 pinned: Some(true),
             },

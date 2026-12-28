@@ -22,11 +22,12 @@ import { applySourceCatalogChange, extractSourceChangedSnapshot, mergeSourceCata
 import { LiveSourceTransferProgress, SourceTransferSpinner } from "../../shared/ui/SourceTransferProgressCard";
 import { clearHomePagesForSource, STORAGE_KEYS } from "../../shared/storage/storage";
 import SourceCheckbox from "./SourceCheckbox";
-import { SourceGroupsPanel, SourceOrganizationFields } from "./SourceOrganizationPanel";
+import { SourceGroupPicker, assignImportGroups, EMPTY_GROUP_SELECTION, type GroupSelection } from "./SourceGroupPicker";
+import { BatchGroupsPanel, SourceGroupsPanel, SourceOrganizationFields } from "./SourceOrganizationPanel";
 import { SourceSiteAccessPanel } from "./SourceSiteAccessPanel";
 import { SourceSelect } from "../../shared/ui/SourceSelect";
 import {
-  assignSourcesToGroup, EMPTY_ORGANIZATION, filterOrganizedSources, isSourceCheckFailed, organizationEntry,
+  groupIdsOf, EMPTY_ORGANIZATION, filterOrganizedSources, isSourceCheckFailed, organizationEntry,
   readSourceOrganization, sourceDisplayName, SourceOrganizationInputError, updateOrganizationEntry, updateSourceOrganization,
   type SourceOrganizationUpdate,
 } from "./sourceOrganization";
@@ -141,6 +142,7 @@ type MenuPosition = {
 
 type OrganizationView =
   | { kind: "groups" }
+  | { kind: "batchGroups"; name: string }
   | { kind: "source"; id: string; name: string }
   | { kind: "siteAccess"; id: string; name: string }
   | { kind: "share"; name: string; url: string };
@@ -201,7 +203,13 @@ export default function SourceManager({
   const [cookieBySource, setCookieBySource] = useState<ReadonlyMap<string, SourceCookieOverviewItem>>(() => new Map());
   const [subscription, setSubscription] = useState<SubscriptionPreview | null>(null);
   const [sourceQuery, setSourceQuery] = useState("");
-  const [sourceFilter, setSourceFilter] = useState("all");
+  const [sourceFilter, setFilter] = useState("all");
+  const [filterGroups, setFilterGroups] = useState(EMPTY_GROUP_SELECTION);
+  const [importGroups, setImportGroups] = useState<GroupSelection | null>(null);
+  const setSourceFilter = (next: string) => {
+    setFilter(next);
+    setFilterGroups(EMPTY_GROUP_SELECTION);
+  };
   const [organization, setOrganization] = useState(EMPTY_ORGANIZATION);
   const [organizationError, setOrganizationError] = useState("");
   const [organizationView, setOrganizationView] = useState<OrganizationView | null>(null);
@@ -269,6 +277,7 @@ export default function SourceManager({
       void loadCookieOverview();
     } else {
       setScanOpen(false);
+      setImportGroups(null);
       setLanOpen(false);
       setLanTarget(null);
       setCookieManagerOpen(false);
@@ -366,27 +375,27 @@ export default function SourceManager({
     });
   }, []);
 
-  const activeFilter = sourceFilter.startsWith("group-") && !organization.groups.some(group => group.id === sourceFilter)
-    ? "all" : sourceFilter;
+  const activeFilter = (sourceFilter.startsWith("group-") && !organization.groups.some(group => group.id === sourceFilter))
+    || (sourceFilter === "multi" && organization.groups.length < 2) ? "all" : sourceFilter;
+  const validFilterIds = useMemo(() => filterGroups.ids.filter(id => organization.groups.some(g => g.id === id)),
+    [filterGroups, organization.groups]);
 
   useEffect(() => {
     if (open && state?.sources?.length) primeCachedSourceIcons(state.sources);
   }, [open, state?.sources]);
-  const selectedGroup = activeFilter.startsWith("group-")
-    ? organization.groups.find(group => group.id === activeFilter) ?? null
-    : null;
-
-  const assignImportedToGroup = (ids: readonly string[], targetGroupId: string | null) => {
-    if (!targetGroupId || !ids.length) return;
-    const err = commitOrganization(prev => assignSourcesToGroup(prev, ids, targetGroupId));
-    if (err) setOrganizationError(err);
+  const importSelection = importGroups ?? (activeFilter.startsWith("group-")
+    ? { ids: [activeFilter], name: "" } : EMPTY_GROUP_SELECTION);
+  const assignImportedToGroup = (ids: readonly string[], selection: GroupSelection) => {
+    const warning = assignImportGroups(ids, selection);
+    if (warning) setOrganizationError(warning);
+    else setImportGroups(null);
   };
 
   const doImport = async (inputOverride?: string, alreadyBusy = false) => {
     const fromOverride = typeof inputOverride === "string";
     const raw = (fromOverride ? inputOverride : draft).trim();
     if (!raw || (!alreadyBusy && (busy || sourceActionsBusy))) return;
-    const targetGroupId = selectedGroup?.id ?? null;
+    const targetGroups = importSelection;
     if (!alreadyBusy) setBusy(true);
     setError("");
     try {
@@ -407,7 +416,7 @@ export default function SourceManager({
           setError(failedNote || tr("common.failed"));
           return;
         }
-        assignImportedToGroup(res.imported.map((s) => s.id), targetGroupId);
+        assignImportedToGroup(res.imported.map((s) => s.id), targetGroups);
         if (!fromOverride) setDraft("");
         notifySourceChanged(await load());
         if (failedNote) setError(failedNote);
@@ -419,7 +428,7 @@ export default function SourceManager({
         );
         return;
       }
-      assignImportedToGroup([res.summary.id], targetGroupId);
+      assignImportedToGroup([res.summary.id], targetGroups);
       if (!fromOverride) setDraft("");
       notifySourceChanged(await load());
       toast(tr("common.importedV", res.summary.name, res.summary.version), "ok");
@@ -432,7 +441,7 @@ export default function SourceManager({
 
   const confirmSubscription = async (items: SubscriptionSiteInput[]) => {
     if (busy || !items.length) return;
-    const targetGroupId = selectedGroup?.id ?? null;
+    const targetGroups = importSelection;
     setBusy(true);
     setError("");
     try {
@@ -449,7 +458,7 @@ export default function SourceManager({
         setError(failedNote || tr("common.failed"));
         return;
       }
-      assignImportedToGroup(res.imported.map((s) => s.id), targetGroupId);
+      assignImportedToGroup(res.imported.map((s) => s.id), targetGroups);
       setSubscription(null);
       setDraft("");
       notifySourceChanged(await load());
@@ -467,10 +476,13 @@ export default function SourceManager({
     }
   };
 
-  const visibleSources = useMemo(
-    () => filterOrganizedSources(state?.sources ?? [], organization, activeFilter, sourceQuery, checks.resultFor),
-    [state?.sources, organization, activeFilter, sourceQuery, checks.resultFor],
-  );
+  const visibleSources = useMemo(() => {
+    const multi = activeFilter === "multi";
+    const rows = filterOrganizedSources(state?.sources ?? [], organization, multi ? "all" : activeFilter, sourceQuery, checks.resultFor);
+    if (!multi || !validFilterIds.length) return rows;
+    const selected = new Set(validFilterIds);
+    return rows.filter(source => groupIdsOf(organizationEntry(organization, source.id)).some(id => selected.has(id)));
+  }, [state?.sources, organization, activeFilter, sourceQuery, checks.resultFor, validFilterIds]);
   const failedSources = useMemo(
     () => installed.filter((src) => isSourceCheckFailed(checks.resultFor(src))),
     [installed, checks.resultFor],
@@ -672,7 +684,7 @@ export default function SourceManager({
 
   useEffect(() => {
     setVisibleLimit(RENDER_BATCH_SIZE);
-  }, [activeFilter, sourceQuery, managing, open]);
+  }, [activeFilter, sourceQuery, managing, open, filterGroups]);
 
   const renderedSources = useMemo(
     () => (visibleSources.length > visibleLimit ? visibleSources.slice(0, visibleLimit) : visibleSources),
@@ -1077,6 +1089,13 @@ export default function SourceManager({
         <div className={embedded ? "p-5" : "flex-1 min-h-0 scroll-y overflow-y-auto p-4"}>
           {organizationView.kind === "groups"
             ? <SourceGroupsPanel organization={organization} commit={commitOrganization} />
+            : organizationView.kind === "batchGroups"
+              ? <BatchGroupsPanel ids={selectedSources.map(source => source.id)} hidden={selectedHidden}
+                  commit={commitOrganization} onCancel={leaveOrganization} onDone={() => {
+                    toast(tr("source.groupsSaved", selectedSources.length), "ok");
+                    leaveOrganization();
+                    exitManaging();
+                  }} />
             : organizationView.kind === "siteAccess"
               ? <SourceSiteAccessPanel key={organizationView.id} sourceId={organizationView.id} onStatusChange={() => { void loadCookieOverview(); }} />
             : organizationView.kind === "share"
@@ -1113,11 +1132,7 @@ export default function SourceManager({
         <div className={embedded ? "rounded-(--r-md) bg-s2 border border-[var(--ios-edge)] p-4 space-y-3" : "ios-surface rounded-(--r-md) bg-s2 p-3.5 space-y-2.5"}>
           {subscription ? (
             <>
-              {selectedGroup && (
-                <p className="text-[12px] text-primary font-medium break-words">
-                  {tr("source.importIntoGroupHint", selectedGroup.name)}
-                </p>
-              )}
+              <SourceGroupPicker value={importSelection} onChange={setImportGroups} disabled={busy || sourceActionsBusy} />
               {error && <p role="alert" className="text-[12px] text-danger break-words">{error}</p>}
               <LiveSourceTransferProgress kind="import" active={busy} />
               <Suspense fallback={<div className="flex justify-center py-6"><Loader className="w-5 h-5" /></div>}>
@@ -1155,11 +1170,7 @@ export default function SourceManager({
                   <input ref={fileRef} type="file" accept=".json,.hgsrc,.txt" className="hidden" onChange={(e) => void onFilePick(e.target.files?.[0])} />
                 </div>
               </div>
-              {selectedGroup && (
-                <p className="text-[12px] text-primary font-medium break-words">
-                  {tr("source.importIntoGroupHint", selectedGroup.name)}
-                </p>
-              )}
+              <SourceGroupPicker value={importSelection} onChange={setImportGroups} disabled={busy || sourceActionsBusy} />
               <TextArea
                 aria-label={tr("common.importSource")}
                 placeholder={tr("source.importPlaceholder")}
@@ -1276,7 +1287,10 @@ export default function SourceManager({
                     { value: "check-passed", label: tr("settings.checkPassed") },
                   ] },
                   ...(organization.groups.length ? [{ label: tr("source.customGroups"),
-                    options: organization.groups.map(group => ({ value: group.id, label: group.name })),
+                    options: [
+                      ...(organization.groups.length > 1 ? [{ value: "multi", label: tr("source.groupsFilter") }] : []),
+                      ...organization.groups.map(group => ({ value: group.id, label: group.name })),
+                    ],
                   }] : []),
                 ]} />
               {!managing && <Button variant="secondary" className={isMobile ? "min-h-12 text-[13px] font-medium" : "min-h-[38px] text-[13px] font-medium"} onClick={event => showOrganizationView({ kind: "groups" }, event.currentTarget)}>
@@ -1284,6 +1298,8 @@ export default function SourceManager({
               </Button>}
             </div>
           )}
+          {activeFilter === "multi" && <SourceGroupPicker inline allowCreate={false} value={{ ids: validFilterIds, name: "" }}
+            onChange={setFilterGroups} />}
           {organizationError && <p role="alert" className="text-[13px] text-danger">{organizationError}</p>}
           {managing && confirmBatch && selectedSources.length > 0 && (
             <div role="alertdialog" aria-label={tr("account.batchRemove")} className="rounded-(--r-md) bg-danger/10 ring-1 ring-danger/40 p-3 space-y-2">
@@ -1348,6 +1364,10 @@ export default function SourceManager({
                   {tr("common.clear")}
                 </Button>
               </div>
+              <Button variant="secondary" className={SOURCE_ACTION + " w-full"} disabled={sourceActionsBusy || !selectedSources.length}
+                onClick={event => showOrganizationView({ kind: "batchGroups", name: tr("source.groupsBatch", selectedSources.length) }, event.currentTarget)}>
+                {tr("source.groupsBatch", selectedSources.length)}
+              </Button>
               <div className={`src-batch-commit-row ${isMobile ? "is-mobile" : ""}`}>
                 <Button
                   variant="primary"
@@ -1433,7 +1453,7 @@ export default function SourceManager({
             const checked = selectedIds.has(src.id);
             const entry = organizationEntry(organization, src.id);
             const displayName = sourceDisplayName(src, organization);
-            const groupName = organization.groups.find(group => group.id === entry.groupId)?.name;
+            const groupNames = organization.groups.filter(group => groupIdsOf(entry).includes(group.id));
             const menuOpen = activeMenuSource?.id === src.id;
             const cardBusy = actionId === `upd:${src.id}` || actionId === `rb:${src.id}` || actionId === `share:${src.id}` || actionId === `rm:${src.id}`;
             if (managing) {
@@ -1492,7 +1512,7 @@ export default function SourceManager({
                           </button>
                         );
                       })()}
-                      {groupName && <span className="src-badge src-badge-group">{groupName}</span>}
+                      {groupNames.map(group => <span className="src-badge src-badge-group max-w-full" key={group.id}><span className="truncate">{group.name}</span></span>)}
                     </div>
                     {entry.alias && entry.alias !== src.name && (
                       <div className="text-[11.5px] text-mut truncate mt-0.5">{src.name}</div>
@@ -1747,7 +1767,7 @@ export default function SourceManager({
           setLanOpen(true);
         }}
         onSuccess={(importedIds) => {
-          if (importedIds?.length) assignImportedToGroup(importedIds, selectedGroup?.id ?? null);
+          if (importedIds?.length) assignImportedToGroup(importedIds, importSelection);
           void load();
         }}
         onSubscription={(p) => { setError(""); setSubscription(p); }}

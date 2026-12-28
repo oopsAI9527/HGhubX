@@ -138,6 +138,8 @@ export type LanSourceLibraryBucket = {
 export type LanSourceOrgEntry = {
   alias?: string | null;
   group?: string | null;
+  /** Ordered group names, including the legacy primary group. IDs are device-local. */
+  groups?: readonly string[];
   note?: string | null;
   pinned?: boolean;
 };

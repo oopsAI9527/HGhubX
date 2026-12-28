@@ -1,3 +1,4 @@
+import { SourceGroupPicker, assignImportGroups, EMPTY_GROUP_SELECTION } from "../../features/settings/SourceGroupPicker";
 import { lazy, Suspense, useId, useRef, useState } from "react";
 import {
   api, isMobile,
@@ -36,6 +37,7 @@ export default function SourceOnboarding({
   const toast = useToast();
   const sourceOrganization = useSourceOrganization();
   const updateDescription = useId();
+  const [groups, setGroups] = useState(EMPTY_GROUP_SELECTION);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -77,17 +79,19 @@ export default function SourceOnboarding({
           return;
         }
         if (!fromOverride) setDraft("");
+        const warning = assignImportGroups(res.imported.map(item => item.id), groups);
         toast(
-          res.failed.length > 0
+          warning || (res.failed.length > 0
             ? tr("app.importedVideoSourcesFailed", res.imported.length, res.failed.length)
-            : tr("app.importedVideoSources", res.imported.length),
-          res.failed.length > 0 ? "info" : "ok",
+            : tr("app.importedVideoSources", res.imported.length)),
+          warning || res.failed.length > 0 ? "info" : "ok",
         );
         notify();
         return;
       }
       if (!fromOverride) setDraft("");
-      toast(tr("common.importedV", res.summary.name, res.summary.version), "ok");
+      const warning = assignImportGroups([res.summary.id], groups);
+      toast(warning || tr("common.importedV", res.summary.name, res.summary.version), warning ? "info" : "ok");
       notify();
     } catch (e) {
       const formatted = formatSourceImportError(e);
@@ -117,11 +121,12 @@ export default function SourceOnboarding({
       }
       setSubscription(null);
       setDraft("");
+      const warning = assignImportGroups(res.imported.map(item => item.id), groups);
       toast(
-        res.failed.length > 0
+        warning || (res.failed.length > 0
           ? tr("app.importedVideoSourcesFailed", res.imported.length, res.failed.length)
-          : tr("app.importedVideoSources", res.imported.length),
-        res.failed.length > 0 ? "info" : "ok",
+          : tr("app.importedVideoSources", res.imported.length)),
+        warning || res.failed.length > 0 ? "info" : "ok",
       );
       notify();
     } catch (e) {
@@ -234,6 +239,7 @@ export default function SourceOnboarding({
           </div>
 
           <Surface className="rounded-(--r-lg) bg-s2 p-4 space-y-3">
+            <SourceGroupPicker value={groups} onChange={setGroups} disabled={busy} />
             {subscription ? (
               <>
                 {error && <p role="alert" className="text-[12px] text-danger break-words">{error}</p>}
@@ -364,7 +370,11 @@ export default function SourceOnboarding({
               setLanTarget(raw);
               setLanOpen(true);
             }}
-            onSuccess={notify}
+            onSuccess={ids => {
+              const warning = assignImportGroups(ids ?? [], groups);
+              if (warning) toast(warning, "info");
+              notify();
+            }}
             onSubscription={(p) => { setError(""); setSubscription(p); }}
           />
         </Suspense>

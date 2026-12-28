@@ -8,7 +8,7 @@ import type { HotSearchVideo, Post, RankItem, VideoCard } from "../../shared/api
 import { buildCardOpenPage } from "../../shared/model/cardOpen";
 import { useAccountScope, useNavigationActions, useNavigationStack, useSearchHistory, useSourceState, useToast } from "../../shared/model/store";
 import { blockReason as evaluateBlockReason, useContentPreferences } from "../../shared/model/contentPreferences";
-import { organizationEntry } from "../../shared/model/sourceOrganization";
+import { groupIdsOf, organizationEntry } from "../../shared/model/sourceOrganization";
 import { useSourceOrganization } from "../../shared/model/useSourceOrganization";
 import { readRecentSourceIds, RECENT_SOURCES_CHANGED_EVENT, STORAGE_KEYS } from "../../shared/storage/storage";
 import { useAutoLoadMore } from "../../shared/lib/useAutoLoadMore";
@@ -92,13 +92,20 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
       { value: "current", label: tr("search.scopeCurrentSource") },
       { value: "frequent", label: tr("search.scopeFrequentSources") },
     ];
-    const pinnedCount = searchableNonArchived.filter((src) => organizationEntry(organization, src.id).pinned).length;
+    let pinnedCount = 0;
+    const groupCounts = new Map<string, number>();
+    for (const src of searchableNonArchived) {
+      const entry = organizationEntry(organization, src.id);
+      if (entry.pinned) pinnedCount++;
+      for (const id of groupIdsOf(entry)) {
+        groupCounts.set(id, (groupCounts.get(id) ?? 0) + 1);
+      }
+    }
     if (pinnedCount >= 2) {
       options.push({ value: "pinned", label: tr("search.scopePinnedSources") });
     }
     for (const group of organization.groups) {
-      const groupCount = searchableNonArchived.filter((src) => organizationEntry(organization, src.id).groupId === group.id).length;
-      if (groupCount >= 2) {
+      if ((groupCounts.get(group.id) ?? 0) >= 2) {
         options.push({ value: group.id, label: group.name });
       }
     }
@@ -536,15 +543,16 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
               <Button
                 key={opt.value}
                 type="button"
+                title={opt.label}
                 aria-pressed={effectiveSearchScope === opt.value}
                 onClick={() => selectSearchScope(opt.value)}
                 className={
                   isMobile
-                    ? "ios-filter-pill is-toolbar-action min-h-9 px-3.5 text-[12.5px] shrink-0 whitespace-nowrap"
-                    : "ios-filter-pill !min-h-8 !px-3 !py-1 !text-[12px] shrink-0 whitespace-nowrap"
+                    ? "ios-filter-pill is-toolbar-action min-h-9 px-3.5 text-[12.5px] shrink-0 max-w-full"
+                    : "ios-filter-pill !min-h-8 !px-3 !py-1 !text-[12px] shrink-0 max-w-full"
                 }
               >
-                {opt.label}
+                <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{opt.label}</span>
               </Button>
             ))}
           </div>

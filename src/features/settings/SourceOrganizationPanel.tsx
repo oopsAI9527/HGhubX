@@ -1,10 +1,10 @@
 import { useId, useState } from "react";
 import { isMobile } from "../../shared/api/api";
 import { tr } from "../../shared/i18n";
-import { Button, Input, Surface, TextArea } from "../../shared/ui/ios/controls";
-import { SourceSelect, type SourceChoice } from "../../shared/ui/SourceSelect";
+import { Button, Input, SegmentedControl, Surface, TextArea } from "../../shared/ui/ios/controls";
+import { SourceGroupPicker, EMPTY_GROUP_SELECTION, applyGroupSelection, type GroupSelection, type GroupMode } from "./SourceGroupPicker";
 import {
-  deleteSourceGroup, normalizeSourceAlias, organizationEntry, saveSourceGroup,
+  deleteSourceGroup, groupIdsOf, normalizeSourceAlias, organizationEntry, saveSourceGroup,
   SOURCE_ALIAS_LIMIT, SOURCE_GROUP_NAME_LIMIT, SOURCE_NOTE_LIMIT,
   updateOrganizationEntry, type SourceOrganization, type SourceOrganizationUpdate,
 } from "./sourceOrganization";
@@ -18,17 +18,11 @@ const BUTTON = isMobile ? "min-h-11 text-[13px] font-medium" : "min-h-[38px] tex
 export function SourceOrganizationFields({ sourceId, sourceName, organization, commit, onDone }: {
   sourceId: string; sourceName: string; organization: SourceOrganization; commit: Commit; onDone: () => void;
 }) {
-  const aliasId = useId(), noteId = useId(), groupFieldId = useId();
+  const aliasId = useId(), noteId = useId();
   const [initial] = useState(() => organizationEntry(organization, sourceId));
   const [alias, setAlias] = useState(initial.alias);
   const [note, setNote] = useState(initial.note);
-  const [group, setGroup] = useState(initial.groupId ?? "");
-  const groupId = group || null;
-  const groupOptions: SourceChoice[] = [{ value: "", label: tr("settings.ungrouped") }];
-  if (group && !organization.groups.some(item => item.id === group)) {
-    groupOptions.push({ value: group, label: tr("settings.theSelectedGroupNoLongerExists"), disabled: true });
-  }
-  groupOptions.push(...organization.groups.map(item => ({ value: item.id, label: item.name })));
+  const [groups, setGroups] = useState<GroupSelection>(() => ({ ids: groupIdsOf(initial), name: "" }));
   const [error, setError] = useState("");
   const normalizedAlias = normalizeSourceAlias(alias);
   return (
@@ -38,10 +32,13 @@ export function SourceOrganizationFields({ sourceId, sourceName, organization, c
       const updates = {
         ...(aliasChanged ? { alias: normalizedAlias } : {}),
         ...(note !== initial.note ? { note } : {}),
-        ...(groupId !== initial.groupId ? { groupId } : {}),
       };
-      const result = aliasChanged || note !== initial.note || groupId !== initial.groupId
-        ? commit(state => updateOrganizationEntry(state, sourceId, updates)) : "";
+      const changed = !!groups.name.trim() || groups.ids.join() !== groupIdsOf(initial).join();
+      const result = aliasChanged || note !== initial.note || changed
+        ? commit(state => {
+          const next = updateOrganizationEntry(state, sourceId, updates);
+          return changed ? applyGroupSelection(next, [sourceId], groups, "replace") : next;
+        }) : "";
       if (result) setError(result);
       else onDone();
     }}>
@@ -73,10 +70,7 @@ export function SourceOrganizationFields({ sourceId, sourceName, organization, c
         <TextArea id={noteId} value={note} maxLength={SOURCE_NOTE_LIMIT} rows={3}
           className={`${FIELD} py-2`} onChange={event => setNote(event.target.value)} />
       </label>
-      <div className="space-y-1.5">
-        <label htmlFor={groupFieldId} className="block text-[14px] font-medium text-on">{tr("settings.group")}</label>
-        <SourceSelect id={groupFieldId} label={tr("settings.group")} value={group} groups={[{ options: groupOptions }]} onChange={setGroup} />
-      </div>
+      <SourceGroupPicker inline value={groups} onChange={setGroups} />
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
       <div className="flex justify-end gap-3">
         <Button type="button" variant="secondary" className={BUTTON} onClick={onDone}>{tr("common.cancel")}</Button>
@@ -142,4 +136,39 @@ export function SourceGroupsPanel({ organization, commit }: { organization: Sour
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
     </div>
   );
+}
+
+export function BatchGroupsPanel({ ids, hidden, commit, onCancel, onDone }: {
+  ids: string[]; hidden: number; commit: Commit; onCancel: () => void; onDone: () => void;
+}) {
+  const [mode, setMode] = useState<GroupMode>("add");
+  const [selection, setSelection] = useState(EMPTY_GROUP_SELECTION);
+  const [error, setError] = useState("");
+  const modes = [
+    ["add", tr("source.groupsAdd")], ["remove", tr("source.groupsRemove")], ["replace", tr("source.groupsReplace")],
+  ] as const;
+  const empty = !selection.ids.length && !selection.name.trim();
+  const clearing = mode === "replace" && empty;
+  return <div className="space-y-3">
+    <SegmentedControl activeIndex={modes.findIndex(([key]) => key === mode)} aria-label={tr("settings.group")}>
+      {modes.map(([key, label]) => <Button key={key} aria-pressed={mode === key} className="min-h-11" onClick={() => {
+        setMode(key);
+        setError("");
+        if (key === "remove") setSelection(prev => ({ ...prev, name: "" }));
+      }}>{label}</Button>)}
+    </SegmentedControl>
+    {hidden > 0 && <p className="text-sm text-mut">{tr("source.ofThemAreHiddenByThe", hidden)}</p>}
+    <SourceGroupPicker inline value={selection} onChange={setSelection} allowCreate={mode !== "remove"} />
+    {mode === "replace" && <p className="text-[13px] text-danger">{clearing ? tr("source.groupsClearWarning") : tr("source.groupsReplaceWarning")}</p>}
+    {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+    <div className="flex justify-end gap-2">
+      <Button variant="secondary" className={BUTTON} onClick={onCancel}>{tr("common.cancel")}</Button>
+      <Button variant={clearing ? "danger" : "primary"} className={BUTTON} disabled={!ids.length || (empty && !clearing)}
+        onClick={() => {
+          const result = commit(state => applyGroupSelection(state, ids, selection, mode));
+          if (result) setError(result);
+          else onDone();
+        }}>{clearing ? tr("source.groupsClear", ids.length) : tr("source.groupsSave", ids.length)}</Button>
+    </div>
+  </div>;
 }
