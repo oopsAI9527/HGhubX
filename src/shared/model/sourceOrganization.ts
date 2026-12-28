@@ -90,11 +90,13 @@ export function readSourceOrganization(): SourceOrganization {
     const validArchived = entry !== null && isRecord(entry)
       && (entry.archived === undefined || typeof entry.archived === "boolean");
     if (!id || !isRecord(entry) || !validAlias || !validArchived || typeof entry.pinned !== "boolean" || typeof entry.note !== "string"
-      || entry.note.length > SOURCE_NOTE_LIMIT || !validMembership(entry, ids)) {
+      || entry.note.length > SOURCE_NOTE_LIMIT) {
       throw new Error("invalid source organization entry");
     }
     const alias = typeof entry.alias === "string" ? normalizeSourceAlias(entry.alias) : "";
-    const { groupId, groupIds } = entry;
+    const membership = { groupId: entry.groupId, groupIds: entry.groupIds };
+    if (!validMembership(membership, ids)) throw new Error("invalid source organization entry");
+    const { groupId, groupIds } = membership;
     entries.set(id, {
       pinned: entry.pinned, archived: entry.archived === true, alias, note: entry.note, groupId,
       ...(groupIds && groupIds.length > 1 ? { groupIds } : {}),
