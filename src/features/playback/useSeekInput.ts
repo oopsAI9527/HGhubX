@@ -58,6 +58,9 @@ export function useSeekInput({ time, duration, enabled = true, resetKey, onSeek,
         if (!p || p.id !== e.pointerId) return;
         const target = targetForRect(e.clientX, p.left, p.width), input = p.moved ? "drag" : "click";
         release(); setPreview(null);
+        // Mouse focus is only needed during capture. Hand arrows back to the player
+        // instead of leaving them on the range's 0.01s native keyboard step.
+        if (e.pointerType === "mouse") p.el.blur();
         latest.current.onInteraction?.("up", input, target);
         if (seekable) latest.current.onSeek(target, input);
       },
