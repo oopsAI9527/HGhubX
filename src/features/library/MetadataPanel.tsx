@@ -3,7 +3,7 @@ import { api } from "../../shared/api/api";
 import type { MetadataQuery, MetadataRequest, Supplement } from "../../shared/api/libraryMetadata";
 import { tr, useLocale } from "../../shared/i18n";
 import { IChevronDown, IChevronUp } from "../../shared/ui/icons";
-import { Button, Form, Input } from "../../shared/ui/ios/controls";
+import { Button, Form, Input, SegmentedControl } from "../../shared/ui/ios/controls";
 import { Toggle } from "../../shared/ui/ui";
 import { artworkGeneration } from "./imageCache";
 import { combine, lookupQuery, normalize, validQuery, writeSources, type Profile, type Sources } from "./metadata";
@@ -23,12 +23,14 @@ export function MetadataPanel({ item, detail, sources }: Props) {
   const [draft, setDraft] = useState<MetadataQuery>();
   const [remember, setRemember] = useState(false);
   const [token, setToken] = useState("");
+  const pendingOptIn = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
   const panelId = useId();
   const sequence = useRef(0);
   const { id } = item;
   const seed = lookupQuery(item, combine(item, detail, sources));
   const query = draft ?? seed;
+  const chooseKind = item.kind === "webdav" && item.episode == null && !sources?.nfo?.kind;
   const movie = query.kind === "movie";
   const child = query.kind === "season" || query.kind === "episode";
   const ready = detail !== undefined || item.kind === "webdav" || !item.poster;
@@ -55,6 +57,7 @@ export function MetadataPanel({ item, detail, sources }: Props) {
         args = { ...input, action, language, remember: !auto && remember,
           title: input.tmdbId ? undefined : input.title?.trim(), year: input.tmdbId ? undefined : input.year,
           token: enabled || auto ? undefined : token.trim() };
+        pendingOptIn.current = !auto && remember && !enabled;
         if (!auto) setToken("");
       } else args = { action };
       const reply = await api.libraryMetadata(id, args);
@@ -82,13 +85,22 @@ export function MetadataPanel({ item, detail, sources }: Props) {
     } catch {
       if (current()) setError(action);
     } finally {
-      if (request === sequence.current) setBusy(null);
+      if (request === sequence.current) {
+        pendingOptIn.current = false;
+        setBusy(null);
+      }
     }
   }
 
   useEffect(() => {
     void run("inspect");
-    return () => { sequence.current++; };
+    return () => {
+      sequence.current++;
+      if (pendingOptIn.current) {
+        pendingOptIn.current = false;
+        void api.libraryMetadata(id, { action: "forget" }).catch(() => {});
+      }
+    };
   }, [id]);
   useEffect(() => {
     if (busy || !ready || attempted.current) return;
@@ -126,6 +138,14 @@ export function MetadataPanel({ item, detail, sources }: Props) {
         }} />
         <Button disabled={!!busy || !ready} variant="secondary" className="min-h-11" onClick={() => picker.current?.click()}>{tr("library.importNfo")}</Button>
         <Form className="grid grid-cols-1 gap-3" onSubmit={e => { e.preventDefault(); if (canQuery) void run("lookup"); }}>
+          {chooseKind && <SegmentedControl activeIndex={movie ? 0 : 1} aria-label={tr("library.matchType")}>
+            <Button type="button" disabled={!!busy} aria-pressed={movie} onClick={() => {
+              if (!movie) setDraft(lookupQuery(item, item));
+            }}>{tr("library.matchMovie")}</Button>
+            <Button type="button" disabled={!!busy} aria-pressed={!movie} onClick={() => {
+              if (movie) setDraft({ kind: "episode", season: item.season });
+            }}>{tr("library.matchEpisode")}</Button>
+          </SegmentedControl>}
           {numeric("tmdbId", movie ? tr("library.movieId") : tr("library.seriesId"), 10)}
           {!query.tmdbId && <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-end gap-2">
             <label className="grid gap-1 text-xs text-mut">{movie ? tr("library.filmName") : tr("library.seriesName")}
@@ -138,8 +158,8 @@ export function MetadataPanel({ item, detail, sources }: Props) {
             {numeric("season", tr("library.seasonNumber"), 3)}
             {query.kind === "episode" && numeric("episode", tr("library.episodeNumber"), 4)}
           </div>}
-          {!enabled && <>
-            <Input type="password" autoComplete="off" spellCheck={false} maxLength={4096} placeholder={tr("library.tmdbToken")}
+          {!enabled && !(busy === "lookup" && remember) && <>
+            <Input type="password" aria-label={tr("library.tmdbToken")} disabled={!!busy} autoComplete="off" spellCheck={false} maxLength={4096} placeholder={tr("library.tmdbToken")}
               value={token} onChange={e => setToken(e.target.value)} />
             <div className="flex items-center justify-between gap-2 text-sm">
               {tr("library.autoMetadata")}<Toggle disabled={!!busy} on={remember} onChange={setRemember} label={tr("library.autoMetadata")} />
@@ -147,7 +167,7 @@ export function MetadataPanel({ item, detail, sources }: Props) {
           </>}
           <p className="text-xs leading-relaxed text-mut">{tr("library.metadataPrivacy")}</p>
           <Button type="submit" variant="primary" className="min-h-11" disabled={!canQuery}>{tr("library.queryTmdb")}</Button>
-          {enabled && <Button disabled={busy === "forget"} className="min-h-11 text-sm text-primary" onClick={() => void run("forget")}>{tr("library.stopAutoMetadata")}</Button>}
+          {(enabled || (busy === "lookup" && remember)) && <Button type="button" disabled={busy === "forget"} className="min-h-11 text-sm text-primary" onClick={() => void run("forget")}>{tr("library.stopAutoMetadata")}</Button>}
         </Form>
         {applied && <Button disabled={!!busy} className="min-h-11 text-sm text-mut" onClick={() => {
           writeSources(id, artworkGeneration(), {});

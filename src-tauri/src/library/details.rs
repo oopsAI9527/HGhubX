@@ -22,6 +22,8 @@ pub(crate) struct LibraryDetail {
     original_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tmdb_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    series_year: Option<u32>,
     favorite: Option<bool>,
     #[serde(flatten)]
     details: ItemDetails,
@@ -263,6 +265,7 @@ fn parse(server: &Server, target: &Target, item: &Value) -> Checked<LibraryDetai
         .filter(|n| *n > 0);
     Ok(LibraryDetail {
         tmdb_id,
+        series_year: None,
         title: text(server, field("Name", "title")).ok_or(())?,
         favorite: item["UserData"]["IsFavorite"].as_bool(),
         original_title: text(server, field("OriginalTitle", "originalTitle")),
@@ -347,8 +350,8 @@ impl Grant {
     }
 }
 
-async fn load(server: &Server, target: &Target, remote: &str) -> Checked<LibraryDetail> {
-    let _slot = DETAILS.acquire().await.map_err(|_| ())?;
+async fn read_item(server: &Server, remote: &str) -> Checked<Value> {
+    identifier(remote)?;
     if server.kind == Kind::Plex {
         let mut url = server.endpoint(&format!("library/metadata/{remote}"))?;
         url.query_pairs_mut().append_pair("includeGuids", "1");
@@ -363,7 +366,7 @@ async fn load(server: &Server, target: &Target, remote: &str) -> Checked<Library
         if plex_id(&item["ratingKey"]).as_deref() != Some(remote) {
             return Err(());
         }
-        return parse(server, target, item);
+        return Ok(item.clone());
     }
     let user = identifier(server.user.as_deref().ok_or(())?)?;
     let mut url = match server.kind {
@@ -385,7 +388,43 @@ async fn load(server: &Server, target: &Target, remote: &str) -> Checked<Library
     if item["Id"].as_str() != Some(remote) {
         return Err(());
     }
-    parse(server, target, &item)
+    Ok(item)
+}
+
+async fn load(server: &Server, target: &Target, remote: &str) -> Checked<LibraryDetail> {
+    let _slot = DETAILS.acquire().await.map_err(|_| ())?;
+    let item = read_item(server, remote).await?;
+    let mut detail = parse(server, target, &item)?;
+    if !matches!(detail.kind.as_str(), "season" | "episode") {
+        return Ok(detail);
+    }
+    // 季、集的发行年不是首播年。只接受当前服务器同一用户返回的整剧标识。
+    let parent = if server.kind == Kind::Plex {
+        let field = if detail.kind == "season" {
+            "parentRatingKey"
+        } else {
+            "grandparentRatingKey"
+        };
+        plex_id(&item[field])
+    } else {
+        item["SeriesId"].as_str().map(str::to_owned)
+    };
+    let Some(key) = parent.filter(|s| s != remote) else {
+        return Ok(detail);
+    };
+    let result = tokio::time::timeout(Duration::from_secs(3), read_item(server, &key)).await;
+    let Some(series) = result
+        .ok()
+        .and_then(Result::ok)
+        .and_then(|parent| parse(server, target, &parent).ok())
+        .filter(|v| matches!(v.kind.as_str(), "series" | "show"))
+    else {
+        return Ok(detail);
+    };
+    detail.tmdb_id = series.tmdb_id;
+    detail.series_year = series.details.year;
+    detail.series.get_or_insert(series.title);
+    Ok(detail)
 }
 
 // 本地条目标识固定为 32 字节且不含冒号。人员映射单独分区，随连接销毁，

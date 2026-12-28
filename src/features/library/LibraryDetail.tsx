@@ -60,6 +60,16 @@ export function LibraryDetail({ item, close, open, busy }: { item: LibraryItem; 
   const sources = useSources(item.id);
   const [detail, setDetail] = useState<Detail | null>();
   const [retry, setRetry] = useState(0);
+  // 详情挂在收藏卡片下，等关闭后再刷新列表，避免取消收藏使对话框意外卸载。
+  const favoriteChanged = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (favoriteChanged.current) window.dispatchEvent(new Event("hg:library-favorites"));
+    };
+  }, []);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
   useEffect(() => {
@@ -81,7 +91,8 @@ export function LibraryDetail({ item, close, open, busy }: { item: LibraryItem; 
     try {
       await invoke("library_set_favorite", { id: item.id, favorite });
       setDetail({ ...detail, favorite });
-      window.dispatchEvent(new Event("hg:library-favorites"));
+      if (mounted.current) favoriteChanged.current = true;
+      else window.dispatchEvent(new Event("hg:library-favorites"));
     } catch { setSaveError(true); } finally { setSaving(false); }
   };
   const info = combine(item, detail, sources);

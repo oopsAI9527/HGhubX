@@ -3,7 +3,7 @@ import type { Credit, MetadataQuery, MetadataReply, Supplement } from "../../sha
 import { artworkGeneration, subscribeArtwork } from "./imageCache";
 import type { LibraryItem } from "./useLibrary";
 
-export type Profile = Partial<LibraryItem> & { originalTitle?: string; rating?: string; people?: Credit[]; tmdbId?: number };
+export type Profile = Partial<LibraryItem> & { originalTitle?: string; rating?: string; people?: Credit[]; tmdbId?: number; seriesYear?: number };
 export type Sources = { nfo?: Supplement; tmdb?: Supplement; imported?: boolean };
 const entries = new Map<string, Sources>();
 const listeners = new Set<() => void>();
@@ -73,7 +73,7 @@ export function lookupQuery(item: LibraryItem, info: Profile): MetadataQuery {
     if (info.year) title = title.split(String(info.year))[0].replace(/[([\s._-]+$/, "");
     title = title.replace(/[._]+/g, " ").trim();
   }
-  return { kind, title, year: child ? undefined : info.year, tmdbId: info.tmdbId,
+  return { kind, title, year: child ? info.seriesYear : info.year, tmdbId: info.tmdbId,
     season: info.season, episode: info.episode };
 }
 
