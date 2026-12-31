@@ -858,9 +858,10 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
               </Surface>
             )}
 
-            {capabilities.catalog.tags && <SearchTags key={JSON.stringify([lineEpoch, accountScope])} active={discoveryActive} />}
+            {/* Sibling keys must differ; a shared key leaks the old card on every remount. */}
+            {capabilities.catalog.tags && <SearchTags key={JSON.stringify(["tags", lineEpoch, accountScope])} active={discoveryActive} />}
 
-            {capabilities.catalog.authors && <SearchAuthors key={JSON.stringify([lineEpoch, accountScope])} active={discoveryActive} />}
+            {capabilities.catalog.authors && <SearchAuthors key={JSON.stringify(["authors", lineEpoch, accountScope])} active={discoveryActive} />}
           </>
         ) : (
           <>
